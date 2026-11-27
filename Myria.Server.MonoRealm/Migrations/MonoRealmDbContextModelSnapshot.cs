@@ -83,6 +83,12 @@ namespace Myria.Server.MonoRealm.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<float?>("PosX")
+                        .HasColumnType("REAL");
+
+                    b.Property<float?>("PosZ")
+                        .HasColumnType("REAL");
+
                     b.Property<string>("Race")
                         .IsRequired()
                         .HasMaxLength(50)

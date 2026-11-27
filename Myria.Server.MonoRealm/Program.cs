@@ -10,6 +10,8 @@ using Myria.Lib.Core.Services.Manager;
 using Myria.Server.MonoRealm.Controllers;
 using Myria.Server.MonoRealm.Data;
 using Myria.Server.MonoRealm.Services;
+using Myria.Server.MonoRealm.World;
+using Myria.Mono.Lib.Net;
 
 // Myria.Lib loads its game data relative to the working directory (Data/common/...), and this
 // realm's database path is relative too: anchor both to the output folder, wherever it's started from.
@@ -58,6 +60,12 @@ builder.Services.AddDbContext<MonoRealmDbContext>(opt => opt.UseSqlite(sqlite.Co
 builder.Services.AddScoped<BanService>();
 builder.Services.AddScoped<CharacterStore>();
 builder.Services.AddSingleton<SessionRevocationService>();
+
+// The world (P2): one authoritative simulation, ticked by a hosted service; players connect to it
+// through WorldHub. Built after the game data has loaded (below), when the host starts.
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<WorldHost>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<WorldHost>());
 
 // ── Rate limits (same numbers as the classic realm) ─────────────────────────
 builder.Services.AddRateLimiter(opt =>
@@ -162,6 +170,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 app.MapControllers();
+app.MapHub<WorldHub>(WorldHubNames.Path);
 
 app.Run();
 

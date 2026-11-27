@@ -59,6 +59,30 @@ public class CharacterStore(MonoRealmDbContext db)
         return true;
     }
 
+    /// <summary>What the world needs to place a character: its JSON and last position.</summary>
+    public async Task<WorldLoad?> LoadForWorldAsync(string user, string name) =>
+        await db.Characters.AsNoTracking()
+            .Where(c => c.UserId == user && c.Name == name)
+            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ))
+            .FirstOrDefaultAsync();
+
+    /// <summary>Saves a character from the world (serialized there, under the world's lock); false
+    /// if it no longer exists.</summary>
+    public async Task<bool> SaveFromWorldAsync(string user, WorldSave save)
+    {
+        var row = await db.Characters.SingleOrDefaultAsync(c => c.UserId == user && c.Name == save.Name);
+        if (row is null) return false;
+        row.Race      = save.Race;
+        row.Class     = save.Class;
+        row.Level     = save.Level;
+        row.Data      = save.Json;
+        row.PosX      = save.X;
+        row.PosZ      = save.Z;
+        row.LastSaved = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        return true;
+    }
+
     /// <summary>False if the account has no such character.</summary>
     public async Task<bool> DeleteAsync(string user, string name)
     {
@@ -69,6 +93,12 @@ public class CharacterStore(MonoRealmDbContext db)
         return true;
     }
 }
+
+/// <summary>A stored character as the world loads it.</summary>
+public sealed record WorldLoad(string Name, string Json, float? X, float? Z);
+
+/// <summary>A character as the world saves it.</summary>
+public sealed record WorldSave(string Name, string Race, string Class, int Level, string Json, float X, float Z);
 
 internal static class MonoCharacterMapping
 {

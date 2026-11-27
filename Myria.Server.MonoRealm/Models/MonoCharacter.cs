@@ -25,6 +25,11 @@ public class MonoCharacter
     /// <summary>The character in Myria.Lib's save format (see <c>ICharacterCodec</c>).</summary>
     public string Data { get; set; } = string.Empty;
 
+    /// <summary>Where the character stood when last saved in the world (navmesh XZ); null until it
+    /// has played. The world places it there again, or in its room if that spot is unusable.</summary>
+    public float? PosX { get; set; }
+    public float? PosZ { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime LastSaved { get; set; } = DateTime.UtcNow;
 

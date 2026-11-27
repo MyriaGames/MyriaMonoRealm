@@ -1,0 +1,303 @@
+using System.Diagnostics;
+using System.Numerics;
+using Microsoft.AspNetCore.SignalR;
+using Myria.Lib.Core.Entities.Characters;
+using Myria.Lib.Core.Services;
+using Myria.Mono.Lib.Characters;
+using Myria.Mono.Lib.Navigation;
+using Myria.Mono.Lib.Net;
+using Myria.Mono.Lib.Simulation;
+using Myria.Mono.Lib.Spawning;
+using Myria.Server.MonoRealm.Services;
+
+namespace Myria.Server.MonoRealm.World;
+
+/// <summary>
+/// The realm's world (P2, option A): one authoritative <see cref="WorldSim"/> (Myria.Mono.Lib, the
+/// same simulation offline Mono runs in-process), ticked <see cref="TickRate"/> times a second.
+/// Players' intents arrive through <see cref="WorldHub"/>; every <see cref="SnapshotEvery"/> ticks
+/// each player gets a <see cref="WorldSnapshot"/> of its face, events go out as they happen, and the
+/// character itself is sent again whenever play changed it (kills, deaths). Characters are saved
+/// every <see cref="SaveInterval"/> and when their player leaves.
+///
+/// The world never pauses (user decision 2026-11-28): menus or a dead player don't stop it.
+/// One lock guards the sim; hub calls and the tick take it briefly, network sends and database
+/// writes happen outside it.
+/// </summary>
+public sealed class WorldHost : BackgroundService
+{
+    public const int   TickRate      = 20;
+    public const int   SnapshotEvery = 2;                // 10 snapshots a second
+    public const float TickSeconds   = 1f / TickRate;
+    public static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(60);
+
+    private readonly object _gate = new();
+    private readonly NavMesh _mesh;
+    private readonly WorldSim _sim;
+    private readonly WorldClock _clock = new();
+    private readonly Dictionary<int, Session> _sessions = new();
+    private readonly Dictionary<string, Session> _byConnection = new();
+    private int  _nextPlayerId;
+    private long _tick;
+
+    private readonly IHubContext<WorldHub> _hub;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ILogger<WorldHost> _log;
+
+    public WorldHost(IHubContext<WorldHub> hub, IServiceScopeFactory scopes, ILogger<WorldHost> log)
+    {
+        _hub    = hub;
+        _scopes = scopes;
+        _log    = log;
+        _mesh   = WorldData.LoadNavMesh();
+        var layout = SpawnZoneLayout.Build(_mesh, roomId => RoomService.GetRoomById(roomId) is { Monsters.Count: > 0 });
+        _sim = new WorldSim(_mesh, layout,
+            roomById: RoomService.GetRoomById,
+            canEnter: (c, room) => RoomService.CanEnterRoom(room, c),
+            isNight:  () => _clock.IsNight);
+    }
+
+    /// <summary>For tests: the simulation and its lock.</summary>
+    internal WorldSim Sim => _sim;
+    internal object Gate => _gate;
+
+    // ── Players ───────────────────────────────────────────────────────────────
+
+    private sealed class Session(int playerId, string connectionId, string user, string name, HubCallerContext context)
+    {
+        public int    PlayerId     { get; } = playerId;
+        public string ConnectionId { get; } = connectionId;
+        public string User         { get; } = user;
+        public string Name         { get; } = name;
+        public HubCallerContext Context { get; } = context;
+        public int    LastInputSeq;
+        public DateTime NextSave = DateTime.UtcNow + SaveInterval;
+        public readonly List<NetEvent> Outbox = new();
+        public bool   CharacterChanged;
+    }
+
+    /// <summary>Who is in the world right now (the operator API's online list).</summary>
+    public IReadOnlyList<(string User, string Character, int? RoomId)> Online()
+    {
+        lock (_gate)
+            return _sessions.Values.Select(s =>
+            {
+                var p = _sim.GetPlayer(s.PlayerId);
+                int? room = p is { Face: >= 0 } ? _mesh.Faces[p.Face].RoomId : null;
+                return (s.User, s.Name, room);
+            }).ToList();
+    }
+
+    public int PlayerCount { get { lock (_gate) return _sessions.Count; } }
+
+    /// <summary>Puts the account's character into the world. One character per account at a time.</summary>
+    public async Task<EnterWorldResult> EnterAsync(HubCallerContext context, string user, string characterName)
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<CharacterStore>();
+        var bans  = scope.ServiceProvider.GetRequiredService<BanService>();
+
+        if (await bans.GetActiveCharacterBanAsync(user, characterName) is not null)
+            return EnterWorldResult.Fail(EnterWorldErrors.Banned);
+        if (await store.LoadForWorldAsync(user, characterName) is not { } stored
+            || CharacterJson.Deserialize(stored.Json) is not { } character)
+            return EnterWorldResult.Fail(EnterWorldErrors.NotFound);
+
+        lock (_gate)
+        {
+            if (_sessions.Values.Any(s => s.User == user))
+                return EnterWorldResult.Fail(EnterWorldErrors.AlreadyInWorld);
+
+            Vector2? saved = stored.X is { } x && stored.Z is { } z ? new Vector2(x, z) : null;
+            var start = SpawnLocator.ResolveStart(_mesh, saved, character.CurrentRoomId, CanEnterRoom(character));
+
+            var session = new Session(++_nextPlayerId, context.ConnectionId, user, stored.Name, context);
+            _sim.AddPlayer(session.PlayerId, character, start);
+            _sessions[session.PlayerId] = session;
+            _byConnection[context.ConnectionId] = session;
+            _log.LogInformation("{User} entered the world as {Character}", user, stored.Name);
+            return new EnterWorldResult(true, null, CharacterJson.Serialize(character), start.X, start.Y, _clock.TimeOfDay);
+        }
+    }
+
+    /// <summary>Removes the connection's character from the world and saves it.</summary>
+    public async Task LeaveAsync(string connectionId)
+    {
+        WorldSave? save;
+        string? user;
+        lock (_gate)
+        {
+            if (!_byConnection.Remove(connectionId, out var session)) return;
+            _sessions.Remove(session.PlayerId);
+            save = SaveOf(session);
+            user = session.User;
+            _sim.RemovePlayer(session.PlayerId);
+            _log.LogInformation("{User} left the world ({Character})", session.User, session.Name);
+        }
+        if (save is not null) await SaveAsync(user, save);
+    }
+
+    /// <summary>Throws the account's character out of the world (operator kick, account deletion or
+    /// rename). True if it was in the world.</summary>
+    public async Task<bool> KickAsync(string user, string reason)
+    {
+        string? connectionId;
+        HubCallerContext? context;
+        lock (_gate)
+        {
+            var session = _sessions.Values.FirstOrDefault(s => s.User == user);
+            connectionId = session?.ConnectionId;
+            context      = session?.Context;
+        }
+        if (connectionId is null) return false;
+
+        try { await _hub.Clients.Client(connectionId).SendAsync(WorldHubNames.Kicked, reason); }
+        catch (Exception ex) { _log.LogDebug(ex, "Kick notice to {User} failed", user); }
+        await LeaveAsync(connectionId);
+        context?.Abort();
+        return true;
+    }
+
+    /// <summary>Runs an intent for the connection's player under the world's lock (ignored if the
+    /// connection isn't in the world: then <paramref name="notInWorld"/>).</summary>
+    public T With<T>(string connectionId, T notInWorld, Func<WorldSim, int, T> intent)
+    {
+        lock (_gate)
+            return _byConnection.TryGetValue(connectionId, out var s) ? intent(_sim, s.PlayerId) : notInWorld;
+    }
+
+    public void Input(string connectionId, InputMessage input)
+    {
+        var dir = new Vector2(input.DirX, input.DirZ);
+        if (!float.IsFinite(dir.X) || !float.IsFinite(dir.Y)) return;
+        lock (_gate)
+        {
+            if (!_byConnection.TryGetValue(connectionId, out var s)) return;
+            if (input.Seq <= s.LastInputSeq) return;        // stale or replayed
+            s.LastInputSeq = input.Seq;
+            _sim.SetMoveDirection(s.PlayerId, dir);         // normalized by the sim
+        }
+    }
+
+    /// <summary>Respawns a dead player: nearest usable spot to where it fell, as offline without waypoints.</summary>
+    public void Respawn(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!_byConnection.TryGetValue(connectionId, out var s)) return;
+            if (_sim.GetPlayer(s.PlayerId) is not { IsDead: true } p) return;
+            var spot = SpawnLocator.ResolveRespawn(_mesh, p.Position, [], CanEnterRoom(p.Character));
+            _sim.Respawn(s.PlayerId, spot);
+            s.CharacterChanged = true;
+        }
+    }
+
+    private static Func<int?, bool> CanEnterRoom(Character c) => roomId =>
+        roomId is not int id || RoomService.GetRoomById(id) is not { } room || RoomService.CanEnterRoom(room, c);
+
+    // ── Tick ──────────────────────────────────────────────────────────────────
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(TickSeconds));
+        var clock = Stopwatch.StartNew();
+        double last = 0;
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                // Real elapsed time, capped so a stall doesn't teleport everything.
+                double now = clock.Elapsed.TotalSeconds;
+                float dt = (float)Math.Min(now - last, 0.25);
+                last = now;
+                try { await StepAsync(dt); }
+                catch (Exception ex) { _log.LogError(ex, "World tick failed"); }
+            }
+        }
+        catch (OperationCanceledException) { }
+        await SaveEveryoneAsync();
+    }
+
+    /// <summary>One tick: advance the world, then send and save outside the lock.</summary>
+    internal async Task StepAsync(float dt)
+    {
+        var sends = new List<(string Connection, string Method, object Payload)>();
+        var saves = new List<(string User, WorldSave Save)>();
+
+        lock (_gate)
+        {
+            _tick++;
+            _clock.Advance(dt);
+            _sim.Tick(dt);
+
+            foreach (var e in _sim.DrainEvents())
+            {
+                if (!_sessions.TryGetValue(e.PlayerId, out var s)) continue;
+                if (WorldMessages.Event(e) is { } net) s.Outbox.Add(net);
+                if (WorldMessages.ChangesCharacter(e)) s.CharacterChanged = true;
+            }
+
+            bool snapshotTick = _tick % SnapshotEvery == 0;
+            var now = DateTime.UtcNow;
+            foreach (var s in _sessions.Values)
+            {
+                if (_sim.GetPlayer(s.PlayerId) is not { } p) continue;
+                if (s.Outbox.Count > 0)
+                {
+                    sends.Add((s.ConnectionId, WorldHubNames.Events, s.Outbox.ToArray()));
+                    s.Outbox.Clear();
+                }
+                if (s.CharacterChanged)
+                {
+                    sends.Add((s.ConnectionId, WorldHubNames.Character, CharacterJson.Serialize(p.Character)));
+                    s.CharacterChanged = false;
+                }
+                if (snapshotTick)
+                    sends.Add((s.ConnectionId, WorldHubNames.Snapshot,
+                        WorldMessages.Snapshot(_sim, p, _tick, _clock.TimeOfDay, s.LastInputSeq)));
+                if (now >= s.NextSave && SaveOf(s) is { } save)
+                {
+                    saves.Add((s.User, save));
+                    s.NextSave = now + SaveInterval;
+                }
+            }
+        }
+
+        foreach (var (connection, method, payload) in sends)
+        {
+            try { await _hub.Clients.Client(connection).SendAsync(method, payload); }
+            catch (Exception ex) { _log.LogDebug(ex, "Send {Method} failed", method); }
+        }
+        foreach (var (user, save) in saves) await SaveAsync(user, save);
+    }
+
+    /// <summary>The session's character as it should be stored (serialized under the lock).</summary>
+    private WorldSave? SaveOf(Session s)
+    {
+        if (_sim.GetPlayer(s.PlayerId) is not { } p) return null;
+        var c = p.Character;
+        return new WorldSave(s.Name, c.Race, c.Class, c.Level, CharacterJson.Serialize(c), p.Position.X, p.Position.Y);
+    }
+
+    private async Task SaveAsync(string user, WorldSave save)
+    {
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<CharacterStore>();
+            if (!await store.SaveFromWorldAsync(user, save))
+                _log.LogWarning("Could not save {Character} of {User}: it no longer exists", save.Name, user);
+        }
+        catch (Exception ex) { _log.LogError(ex, "Saving {Character} of {User} failed", save.Name, user); }
+    }
+
+    private async Task SaveEveryoneAsync()
+    {
+        List<(string User, WorldSave Save)> saves;
+        lock (_gate)
+            saves = _sessions.Values.Select(s => (s.User, Save: SaveOf(s)))
+                                    .Where(x => x.Save is not null)
+                                    .Select(x => (x.User, x.Save!)).ToList();
+        foreach (var (user, save) in saves) await SaveAsync(user, save);
+    }
+}

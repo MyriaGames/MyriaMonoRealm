@@ -1,0 +1,240 @@
+using System.Collections.Concurrent;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
+using Myria.Lib.Core.Entities.Characters;
+using Myria.Mono.Lib.Characters;
+using Myria.Mono.Lib.Net;
+using Myria.Server.MonoRealm.Models;
+using Myria.Server.MonoRealm.Services;
+using Xunit;
+
+namespace Myria.Server.MonoRealm.Tests;
+
+/// <summary>
+/// P2: the game connection. A real SignalR client against the in-memory realm: entering the world,
+/// snapshots, movement input, leaving (and saving), and the operator API seeing and kicking players.
+/// </summary>
+public class WorldTests : IAsyncLifetime
+{
+    private readonly RealmFactory _realm = new();
+    private readonly List<HubConnection> _connections = new();
+
+    public async Task InitializeAsync()
+    {
+        var alice = _realm.ClientFor("alice");   // starts the realm (game data, world host)
+        var (race, cls) = ValidPair();
+        (await alice.PostAsJsonAsync("/api/characters",
+            new CreateCharacterRequest { Name = "Aria", Race = race, Class = cls })).EnsureSuccessStatusCode();
+    }
+
+    public async Task DisposeAsync()
+    {
+        foreach (var c in _connections) await c.DisposeAsync();
+        _realm.Dispose();
+    }
+
+    private static (string Race, string Class) ValidPair()
+    {
+        foreach (var race in RaceProfile.All.Keys)
+            foreach (var cls in ClassProfile.All.Keys)
+                if (CharacterCreation.IsSelectableClass(race, cls))
+                    return (race, cls);
+        throw new InvalidOperationException("No selectable race/class pair in the game data.");
+    }
+
+    /// <summary>A game connection as <paramref name="user"/>, with what the realm sends collected.</summary>
+    private async Task<Player> Connect(string user)
+    {
+        var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(_realm.Server.BaseAddress, WorldHubNames.Path.TrimStart('/')), o =>
+            {
+                o.HttpMessageHandlerFactory = _ => _realm.Server.CreateHandler();
+                o.Transports = HttpTransportType.LongPolling;
+                o.AccessTokenProvider = () => Task.FromResult<string?>(RealmFactory.Token(user));
+            })
+            .Build();
+        var player = new Player(connection);
+        connection.On<WorldSnapshot>(WorldHubNames.Snapshot, s => player.Snapshots.Enqueue(s));
+        connection.On<NetEvent[]>(WorldHubNames.Events, e => { foreach (var x in e) player.Events.Enqueue(x); });
+        connection.On<string>(WorldHubNames.Character, json => player.Characters.Enqueue(json));
+        connection.On<string>(WorldHubNames.Kicked, reason => player.Kicked.TrySetResult(reason));
+        await connection.StartAsync();
+        _connections.Add(connection);
+        return player;
+    }
+
+    private sealed class Player(HubConnection connection)
+    {
+        public HubConnection Connection { get; } = connection;
+        public ConcurrentQueue<WorldSnapshot> Snapshots { get; } = new();
+        public ConcurrentQueue<NetEvent> Events { get; } = new();
+        public ConcurrentQueue<string> Characters { get; } = new();
+        public TaskCompletionSource<string> Kicked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<EnterWorldResult> Enter(string name) =>
+            Connection.InvokeAsync<EnterWorldResult>(WorldHubNames.EnterWorld, name);
+
+        public async Task<WorldSnapshot> NextSnapshot(Func<WorldSnapshot, bool>? until = null, int timeoutMs = 5000)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (DateTime.UtcNow < deadline)
+            {
+                while (Snapshots.TryDequeue(out var s))
+                    if (until is null || until(s)) return s;
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("No matching snapshot.");
+        }
+    }
+
+    private async Task<int> PlayerCount()
+    {
+        using var doc = JsonDocument.Parse(await _realm.CreateClient().GetStringAsync("/api/status"));
+        return doc.RootElement.GetProperty("playerCount").GetInt32();
+    }
+
+    // ── Entering ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Enter_PlacesTheCharacter_AndSnapshotsFollow()
+    {
+        var p = await Connect("alice");
+        var result = await p.Enter("Aria");
+
+        Assert.True(result.Ok, result.Error);
+        Assert.Equal("Aria", CharacterJson.Deserialize(result.CharacterJson!)!.Name);
+        Assert.InRange(result.TimeOfDay, 0f, 1f);
+
+        var snap = await p.NextSnapshot();
+        Assert.Equal(result.X, snap.Self.X, 2);
+        Assert.Equal(result.Z, snap.Self.Z, 2);
+        Assert.True(snap.Self.Hp > 0 && snap.Self.Hp <= snap.Self.MaxHp);
+        Assert.False(snap.Self.Dead);
+        Assert.Equal(1, await PlayerCount());
+    }
+
+    [Fact]
+    public async Task Enter_SomeoneElsesOrAMissingCharacter_IsRefused()
+    {
+        var bob = await Connect("bob");
+        Assert.Equal(EnterWorldErrors.NotFound, (await bob.Enter("Aria")).Error);
+        Assert.Equal(EnterWorldErrors.NotFound, (await bob.Enter("Nobody")).Error);
+        Assert.Equal(0, await PlayerCount());
+    }
+
+    [Fact]
+    public async Task Enter_TwiceForOneAccount_IsRefused()
+    {
+        Assert.True((await (await Connect("alice")).Enter("Aria")).Ok);
+        var second = await (await Connect("alice")).Enter("Aria");
+        Assert.Equal(EnterWorldErrors.AlreadyInWorld, second.Error);
+    }
+
+    [Fact]
+    public async Task Connecting_WithoutAToken_Fails()
+    {
+        var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(_realm.Server.BaseAddress, WorldHubNames.Path.TrimStart('/')), o =>
+            {
+                o.HttpMessageHandlerFactory = _ => _realm.Server.CreateHandler();
+                o.Transports = HttpTransportType.LongPolling;
+            })
+            .Build();
+        _connections.Add(connection);
+        await Assert.ThrowsAnyAsync<Exception>(() => connection.StartAsync());
+    }
+
+    // ── Playing ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Input_MovesThePlayer_AndSnapshotsAcknowledgeIt()
+    {
+        var p = await Connect("alice");
+        var start = await p.Enter("Aria");
+
+        await p.Connection.InvokeAsync(WorldHubNames.Input, new InputMessage(1, 1f, 0f));
+        var moved = await p.NextSnapshot(s => s.LastInputSeq == 1
+            && (Math.Abs(s.Self.X - start.X) > 0.5f || Math.Abs(s.Self.Z - start.Z) > 0.5f));
+        Assert.Equal(1, moved.LastInputSeq);
+
+        // An old input number is ignored.
+        await p.Connection.InvokeAsync(WorldHubNames.Input, new InputMessage(1, 0f, 0f));
+        await p.Connection.InvokeAsync(WorldHubNames.Input, new InputMessage(2, 0f, 0f));
+        var stopped = await p.NextSnapshot(s => s.LastInputSeq == 2);
+        await Task.Delay(300);
+        var later = await p.NextSnapshot();
+        Assert.Equal(stopped.Self.X, later.Self.X, 2);
+        Assert.Equal(stopped.Self.Z, later.Self.Z, 2);
+    }
+
+    [Fact]
+    public async Task UseSkill_UnknownOrNotInWorld_IsUnavailable()
+    {
+        var p = await Connect("alice");
+        Assert.Equal("Unavailable", await p.Connection.InvokeAsync<string>(WorldHubNames.UseSkill, "anything"));
+        await p.Enter("Aria");
+        Assert.Equal("Unavailable", await p.Connection.InvokeAsync<string>(WorldHubNames.UseSkill, "no_such_skill"));
+    }
+
+    [Fact]
+    public async Task Leaving_SavesWhereTheCharacterStood()
+    {
+        var p = await Connect("alice");
+        await p.Enter("Aria");
+        await p.Connection.InvokeAsync(WorldHubNames.Input, new InputMessage(1, 0f, 1f));
+        var snap = await p.NextSnapshot(s => s.LastInputSeq == 1);
+        await Task.Delay(200);
+        await p.Connection.InvokeAsync(WorldHubNames.LeaveWorld);
+
+        using var scope = _realm.Services.CreateScope();
+        var stored = await scope.ServiceProvider.GetRequiredService<CharacterStore>().LoadForWorldAsync("alice", "Aria");
+        Assert.NotNull(stored!.X);
+        Assert.NotNull(stored.Z);
+        Assert.Equal(0, await PlayerCount());
+
+        // Entering again puts it back there.
+        var again = await p.Enter("Aria");
+        Assert.Equal(stored.X!.Value, again.X, 2);
+        Assert.Equal(stored.Z!.Value, again.Z, 2);
+    }
+
+    // ── Operator API ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Admin_SeesWhoIsOnline_AndCanKickThem()
+    {
+        var p = await Connect("alice");
+        await p.Enter("Aria");
+        var admin = _realm.AdminClient();
+
+        var online = await admin.GetFromJsonAsync<List<OnlinePlayer>>("/api/admin/online");
+        Assert.Equal([new OnlinePlayer("alice", "Aria")], online);
+
+        var kick = await admin.PostAsync("/api/admin/accounts/alice/kick", null);
+        using (var doc = JsonDocument.Parse(await kick.Content.ReadAsStringAsync()))
+            Assert.True(doc.RootElement.GetProperty("kicked").GetBoolean());
+
+        Assert.Equal(KickReasons.Kicked, await p.Kicked.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, await PlayerCount());
+        Assert.Empty((await admin.GetFromJsonAsync<List<OnlinePlayer>>("/api/admin/online"))!);
+    }
+
+    [Fact]
+    public async Task Admin_BanningTheAccount_KicksIt_AndItCantReconnect()
+    {
+        var p = await Connect("alice");
+        await p.Enter("Aria");
+
+        var ban = await _realm.AdminClient().PutAsJsonAsync("/api/admin/accounts/alice/ban", new BanRequest { Reason = "test" });
+        using (var doc = JsonDocument.Parse(await ban.Content.ReadAsStringAsync()))
+            Assert.True(doc.RootElement.GetProperty("kicked").GetBoolean());
+        Assert.Equal(KickReasons.Banned, await p.Kicked.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        // The hub refuses the banned account at connect (the connection is aborted right away).
+        var again = await Connect("alice");
+        await Assert.ThrowsAnyAsync<Exception>(() => again.Enter("Aria"));
+    }
+}

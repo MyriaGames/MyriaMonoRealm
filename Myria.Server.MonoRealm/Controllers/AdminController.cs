@@ -6,6 +6,8 @@ using Microsoft.EntityFrameworkCore;
 using Myria.Server.MonoRealm.Data;
 using Myria.Server.MonoRealm.Models;
 using Myria.Server.MonoRealm.Services;
+using Myria.Server.MonoRealm.World;
+using Myria.Mono.Lib.Net;
 
 namespace Myria.Server.MonoRealm.Controllers;
 
@@ -14,13 +16,13 @@ namespace Myria.Server.MonoRealm.Controllers;
 /// the Auth server calls it on every configured realm (account delete/rename, session revocation)
 /// and the localhost admin site uses it for bans and lookups. Never called by game clients.
 ///
-/// Before P2 there are no game connections: nobody is online and kicks find no one. P2 hooks the
-/// tick loop's sessions in here (save before rename, kick on ban/revocation).
+/// Players in the world (<see cref="WorldHost"/>) are kicked, and so saved, before their account is
+/// deleted or renamed, when their sessions are revoked and when they (or the character) are banned.
 /// </summary>
 [ApiController]
 [Route("api/admin")]
 public class AdminController(MonoRealmDbContext db, IConfiguration config, BanService bans,
-    SessionRevocationService revocations) : ControllerBase
+    SessionRevocationService revocations, WorldHost world) : ControllerBase
 {
     private const string SecretHeader = "X-Internal-Secret";
 
@@ -66,6 +68,7 @@ public class AdminController(MonoRealmDbContext db, IConfiguration config, BanSe
     public async Task<IActionResult> DeleteAllForUser(string username)
     {
         if (!IsAuthorized()) return Forbid();
+        await world.KickAsync(username, KickReasons.AccountDeleted);   // saves first; the delete wins
         var rows = await db.Characters.Where(c => c.UserId == username).ToListAsync();
         if (rows.Count > 0)
         {
@@ -83,6 +86,7 @@ public class AdminController(MonoRealmDbContext db, IConfiguration config, BanSe
         if (string.IsNullOrWhiteSpace(req.OldUsername) || string.IsNullOrWhiteSpace(req.NewUsername))
             return BadRequest();
 
+        await world.KickAsync(req.OldUsername, KickReasons.AccountRenamed);  // saved under the old name, then moved
         await using var tx = await db.Database.BeginTransactionAsync();
         var rows = await db.Characters.Where(c => c.UserId == req.OldUsername).ToListAsync();
         foreach (var row in rows)
@@ -122,16 +126,19 @@ public class AdminController(MonoRealmDbContext db, IConfiguration config, BanSe
             return BadRequest();
 
         await revocations.RevokeAsync(username, validAfter);
-        return Ok(new { kicked = false });
+        return Ok(new { kicked = await world.KickAsync(username, KickReasons.SessionRevoked) });
     }
 
     // ── Used by the localhost admin site ────────────────────────────────────
 
     [HttpGet("online")]
-    public IActionResult Online() => IsAuthorized() ? Ok(Array.Empty<OnlinePlayer>()) : Forbid();
+    public IActionResult Online() => IsAuthorized()
+        ? Ok(world.Online().Select(o => new OnlinePlayer(o.User, o.Character)))
+        : Forbid();
 
     [HttpPost("accounts/{username}/kick")]
-    public IActionResult Kick(string username) => IsAuthorized() ? Ok(new { kicked = false }) : Forbid();
+    public async Task<IActionResult> Kick(string username) =>
+        IsAuthorized() ? Ok(new { kicked = await world.KickAsync(username, KickReasons.Kicked) }) : Forbid();
 
     [HttpGet("accounts/{username}")]
     public async Task<IActionResult> GetAccount(string username)
@@ -142,10 +149,12 @@ public class AdminController(MonoRealmDbContext db, IConfiguration config, BanSe
             .Where(c => c.UserId == username).OrderBy(c => c.Name).ToListAsync();
         var accountBan = await db.AccountBans.AsNoTracking().SingleOrDefaultAsync(b => b.Username == username);
 
+        var online = world.Online().FirstOrDefault(o => o.User == username);
+        var onlineNames = OnlineNames();
         return Ok(new RealmAccountInfo(
-            username, Online: false, OnlineCharacter: null,
+            username, Online: online.User is not null, OnlineCharacter: online.Character,
             accountBan is null ? null : RealmBanInfo.From(accountBan.BannedUntil, accountBan.Reason, now),
-            rows.Select(c => ToInfo(c, now)).ToList()));
+            rows.Select(c => ToInfo(c, now, onlineNames)).ToList()));
     }
 
     [HttpGet("characters/search")]
@@ -160,7 +169,8 @@ public class AdminController(MonoRealmDbContext db, IConfiguration config, BanSe
         var rows = await db.Characters.AsNoTracking()
             .Where(c => EF.Functions.Like(c.Name, pattern, "\\")).OrderBy(c => c.Name)
             .Take(Math.Clamp(take, 1, 100)).ToListAsync();
-        return Ok(rows.Select(c => ToInfo(c, now)));
+        var onlineNames = OnlineNames();
+        return Ok(rows.Select(c => ToInfo(c, now, onlineNames)));
     }
 
     [HttpGet("bans")]
@@ -185,7 +195,8 @@ public class AdminController(MonoRealmDbContext db, IConfiguration config, BanSe
     {
         if (!IsAuthorized()) return Forbid();
         var ban = await bans.BanAccountAsync(username, req.Minutes, req.Reason);
-        return Ok(new { ban = new RealmBanInfo(ban.Until, Bans.IsPermanent(ban.Until), ban.Reason), kicked = false });
+        bool kicked = await world.KickAsync(username, KickReasons.Banned);
+        return Ok(new { ban = new RealmBanInfo(ban.Until, Bans.IsPermanent(ban.Until), ban.Reason), kicked });
     }
 
     [HttpDelete("accounts/{username}/ban")]
@@ -196,16 +207,21 @@ public class AdminController(MonoRealmDbContext db, IConfiguration config, BanSe
     public async Task<IActionResult> BanCharacter(string name, BanRequest req)
     {
         if (!IsAuthorized()) return Forbid();
-        if (await bans.BanCharacterAsync(name, req.Minutes, req.Reason) is not var (_, ban))
+        if (await bans.BanCharacterAsync(name, req.Minutes, req.Reason) is not var (owner, ban))
             return NotFound();
-        return Ok(new { ban = new RealmBanInfo(ban.Until, Bans.IsPermanent(ban.Until), ban.Reason), kicked = false });
+        bool playing = world.Online().Any(o => o.User == owner && o.Character.Equals(name, StringComparison.OrdinalIgnoreCase));
+        bool kicked  = playing && await world.KickAsync(owner, KickReasons.Banned);
+        return Ok(new { ban = new RealmBanInfo(ban.Until, Bans.IsPermanent(ban.Until), ban.Reason), kicked });
     }
 
     [HttpDelete("characters/{name}/ban")]
     public async Task<IActionResult> LiftCharacterBan(string name) =>
         !IsAuthorized() ? Forbid() : await bans.LiftCharacterBanAsync(name) is null ? NotFound() : NoContent();
 
-    private static RealmCharacterInfo ToInfo(MonoCharacter c, DateTime now) =>
-        new(c.Name, c.UserId, c.Level, c.Class, c.Race, c.LastSaved, Online: false,
+    private HashSet<string> OnlineNames() =>
+        world.Online().Select(o => o.Character).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static RealmCharacterInfo ToInfo(MonoCharacter c, DateTime now, HashSet<string> online) =>
+        new(c.Name, c.UserId, c.Level, c.Class, c.Race, c.LastSaved, Online: online.Contains(c.Name),
             RealmBanInfo.From(c.BannedUntil, c.BanReason, now));
 }
