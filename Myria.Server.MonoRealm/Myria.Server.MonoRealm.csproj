@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The Mono realm server: runs the real-time world for the MonoGame client (option A in
+       Myria.Mono/docs/SERVER_MODEL.md). Only the Auth server is shared with WPF/Console; this realm
+       has its own database and its own characters. Phase P1: auth, characters, operator API.
+       P2 adds the tick loop running Myria.Mono.Lib. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>MyriaMonoRealm</AssemblyName>
+    <RootNamespace>Myria.Server.MonoRealm</RootNamespace>
+    <Version>0.3.0.0</Version>
+    <AssemblyVersion>0.3.0.0</AssemblyVersion>
+    <FileVersion>0.3.0.0</FileVersion>
+  </PropertyGroup>
+
+  <!-- Game content and locales are linked from the one canonical copy in Myria.Lib (v0.3), like
+       every other Myria project, so they can't drift. -->
+  <ItemGroup>
+    <Content Include="..\..\Myria.Lib\Myria.Lib.Core\Data\common\**\*.json" LinkBase="Data\common\">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\Myria.Lib\Myria.Lib.Core\Data\locales\**\*.json" LinkBase="Data\locales\">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <!-- Same as the classic realm: EF Core 10 still pulls SQLitePCLRaw 2.1.x, whose native SQLite has CVE-2025-6965. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Myria.Lib\Myria.Lib.Core\Myria.Lib.Core.csproj" />
+    <!-- Myria.Mono.Lib: the shared Mono rules and simulation (character creation, character JSON,
+         later the world sim), the same code the client runs offline. Its own repo next to this one. -->
+    <ProjectReference Include="..\..\Myria.World\Myria.Mono.Lib\Myria.Mono.Lib.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Real secrets on a dev machine (gitignored); never shipped by `dotnet publish`. -->
+    <Content Update="appsettings.Production.json">
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Myria.Server.MonoRealm.Tests" />
+  </ItemGroup>
+
+</Project>

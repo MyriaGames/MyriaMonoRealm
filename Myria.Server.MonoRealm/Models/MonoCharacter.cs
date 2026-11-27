@@ -1,0 +1,34 @@
+namespace Myria.Server.MonoRealm.Models;
+
+/// <summary>
+/// One Mono character. This realm is the only writer of its characters (server-authoritative,
+/// option A): the client never uploads one, it only sends name/race/class to create and then plays.
+/// So the character is stored whole, as one JSON document in Myria.Lib's own save format
+/// (<see cref="Data"/>), instead of the classic realm's many child tables that exist to validate
+/// client uploads. The columns next to it are copies for listing, lookups and the operator API.
+/// </summary>
+public class MonoCharacter
+{
+    public int Id { get; set; }
+
+    /// <summary>The owning account: the Auth server's username (the JWT's name), binary collation,
+    /// like the classic realm. "Alice" and "alice" are different accounts.</summary>
+    public string UserId { get; set; } = string.Empty;
+
+    /// <summary>Globally unique, case-insensitive (NOCASE): other players address characters by name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    public string Race { get; set; } = string.Empty;
+    public string Class { get; set; } = string.Empty;
+    public int Level { get; set; }
+
+    /// <summary>The character in Myria.Lib's save format (see <c>ICharacterCodec</c>).</summary>
+    public string Data { get; set; } = string.Empty;
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime LastSaved { get; set; } = DateTime.UtcNow;
+
+    /// <summary>Operator ban of this one character (the account's others stay playable).</summary>
+    public DateTime? BannedUntil { get; set; }
+    public string? BanReason { get; set; }
+}

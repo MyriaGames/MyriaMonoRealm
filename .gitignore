@@ -1,0 +1,7 @@
+bin/
+obj/
+*.user
+.vs/
+# Live realm data and machine-local secrets never go into the repo.
+Storage/
+appsettings.Production.json
