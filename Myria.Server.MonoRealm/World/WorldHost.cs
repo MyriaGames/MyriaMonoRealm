@@ -25,7 +25,7 @@ namespace Myria.Server.MonoRealm.World;
 /// One lock guards the sim; hub calls and the tick take it briefly, network sends and database
 /// writes happen outside it.
 /// </summary>
-public sealed class WorldHost : BackgroundService
+public sealed partial class WorldHost : BackgroundService
 {
     public const int   TickRate      = 20;
     public const int   SnapshotEvery = 2;                // 10 snapshots a second
@@ -79,6 +79,8 @@ public sealed class WorldHost : BackgroundService
         public DateTime NextSave = DateTime.UtcNow + SaveInterval;
         public readonly List<NetEvent> Outbox = new();
         public bool   CharacterChanged;
+        /// <summary>When the last chat messages were sent (rate limit).</summary>
+        public readonly Queue<DateTime> ChatTimes = new();
     }
 
     /// <summary>Who is in the world right now (the operator API's online list).</summary>
@@ -130,15 +132,18 @@ public sealed class WorldHost : BackgroundService
     {
         WorldSave? save;
         string? user;
+        List<Send> partyNotices;
         lock (_gate)
         {
             if (!_byConnection.Remove(connectionId, out var session)) return;
+            partyNotices = LeavePartyOnExit(session);
             _sessions.Remove(session.PlayerId);
             save = SaveOf(session);
             user = session.User;
             _sim.RemovePlayer(session.PlayerId);
             _log.LogInformation("{User} left the world ({Character})", session.User, session.Name);
         }
+        await DispatchAsync(partyNotices);
         if (save is not null) await SaveAsync(user, save);
     }
 
@@ -291,7 +296,7 @@ public sealed class WorldHost : BackgroundService
                 }
                 if (snapshotTick)
                     sends.Add((s.ConnectionId, WorldHubNames.Snapshot,
-                        WorldMessages.Snapshot(_sim, p, _tick, _clock.TimeOfDay, s.LastInputSeq)));
+                        WorldMessages.Snapshot(_sim, p, _tick, _clock.TimeOfDay, s.LastInputSeq) with { Party = PartyStateFor(p) }));
                 if (now >= s.NextSave && SaveOf(s) is { } save)
                 {
                     saves.Add((s.User, save));

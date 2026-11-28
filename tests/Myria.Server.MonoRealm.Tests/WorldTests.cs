@@ -63,6 +63,8 @@ public class WorldTests : IAsyncLifetime
         connection.On<NetEvent[]>(WorldHubNames.Events, e => { foreach (var x in e) player.Events.Enqueue(x); });
         connection.On<string>(WorldHubNames.Character, json => player.Characters.Enqueue(json));
         connection.On<string>(WorldHubNames.Kicked, reason => player.Kicked.TrySetResult(reason));
+        connection.On<ChatLine>(WorldHubNames.Chat, line => player.Chat.Enqueue(line));
+        connection.On<string>(WorldHubNames.PartyInvite, from => player.Invites.Enqueue(from));
         await connection.StartAsync();
         _connections.Add(connection);
         return player;
@@ -74,6 +76,8 @@ public class WorldTests : IAsyncLifetime
         public ConcurrentQueue<WorldSnapshot> Snapshots { get; } = new();
         public ConcurrentQueue<NetEvent> Events { get; } = new();
         public ConcurrentQueue<string> Characters { get; } = new();
+        public ConcurrentQueue<ChatLine> Chat { get; } = new();
+        public ConcurrentQueue<string> Invites { get; } = new();
         public TaskCompletionSource<string> Kicked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<EnterWorldResult> Enter(string name) =>
@@ -378,6 +382,92 @@ public class WorldTests : IAsyncLifetime
         Assert.Equal("item_not_found", missing.Result.Reason);
         var empty = await p.Connection.InvokeAsync<ActionReply<GameActionResult>>(WorldHubNames.Unequip, "Weapon");
         Assert.False(empty.Result.Success);
+    }
+
+    // ── Chat and parties (P4) ─────────────────────────────────────────────────
+
+    /// <summary>Alice (Aria) and Bob (Brom) in the world, standing side by side.</summary>
+    private async Task<(Player Alice, Player Bob)> TwoInTheWorld()
+    {
+        var (race, cls) = ValidPair();
+        (await _realm.ClientFor("bob").PostAsJsonAsync("/api/characters",
+            new CreateCharacterRequest { Name = "Brom", Race = race, Class = cls })).EnsureSuccessStatusCode();
+        var alice = await Connect("alice");
+        var bob   = await Connect("bob");
+        Assert.True((await alice.Enter("Aria")).Ok);
+        Assert.True((await bob.Enter("Brom")).Ok);
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        lock (world.Gate)
+        {
+            var players = world.Sim.Players.ToList();
+            world.Sim.Teleport(players[1].Id, players[0].Position + new System.Numerics.Vector2(1f, 0f));
+        }
+        return (alice, bob);
+    }
+
+    private static async Task<ChatLine> NextChat(Player p, Func<ChatLine, bool> match)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            while (p.Chat.TryDequeue(out var line))
+                if (match(line)) return line;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException("No matching chat line.");
+    }
+
+    [Fact]
+    public async Task Chat_Say_AndWhisper_ReachTheRightPlayers()
+    {
+        var (alice, bob) = await TwoInTheWorld();
+
+        await alice.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Say, "  hello\nthere ", null);
+        var heard = await NextChat(bob, l => l.Channel == ChatChannels.Say);
+        Assert.Equal(("Aria", "hellothere"), (heard.From, heard.Text));      // control characters dropped
+        await NextChat(alice, l => l.Channel == ChatChannels.Say);           // the speaker sees it too
+
+        await bob.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Whisper, "psst", "aria");
+        var whisper = await NextChat(alice, l => l.Channel == ChatChannels.Whisper);
+        Assert.Equal(("Brom", "psst", (string?)null), (whisper.From, whisper.Text, whisper.To));
+        Assert.Equal("Aria", (await NextChat(bob, l => l.Channel == ChatChannels.Whisper)).To);
+
+        await bob.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Whisper, "hi", "Nobody");
+        Assert.Equal(ChatCodes.NotOnline, (await NextChat(bob, l => l.Channel == ChatChannels.System)).Code);
+    }
+
+    [Fact]
+    public async Task Chat_TooManyMessages_AreRefused()
+    {
+        var (alice, _) = await TwoInTheWorld();
+        for (int i = 0; i <= World.WorldHost.ChatBurst; i++)
+            await alice.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Global, $"spam {i}", null);
+        Assert.Equal(ChatCodes.TooFast, (await NextChat(alice, l => l.Channel == ChatChannels.System)).Code);
+    }
+
+    [Fact]
+    public async Task Party_InviteAccept_ShowsInSnapshots_PartyChat_AndBreaksUpWhenOneLeaves()
+    {
+        var (alice, bob) = await TwoInTheWorld();
+
+        await alice.Connection.InvokeAsync(WorldHubNames.InviteToParty, "brom");
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        string? from = null;
+        while (from is null && DateTime.UtcNow < deadline) { bob.Invites.TryDequeue(out from); await Task.Delay(20); }
+        Assert.Equal("Aria", from);
+
+        await bob.Connection.InvokeAsync(WorldHubNames.AcceptPartyInvite);
+        Assert.Equal("Brom", (await NextChat(alice, l => l.Code == ChatCodes.Joined)).Args![0]);
+        var snap = await alice.NextSnapshot(s => s.Party is { Members.Count: 2 });
+        Assert.Equal("Aria", snap.Party!.Leader);
+        Assert.Contains(snap.Party.Members, m => m.Name == "Brom" && m.Near && m.Hp > 0);
+
+        await alice.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Party, "pull the boar", null);
+        Assert.Equal("pull the boar", (await NextChat(bob, l => l.Channel == ChatChannels.Party)).Text);
+
+        await bob.Connection.InvokeAsync(WorldHubNames.LeaveWorld);
+        Assert.Equal(ChatCodes.Disbanded, (await NextChat(alice, l => l.Code == ChatCodes.Disbanded)).Code);
+        await alice.NextSnapshot(s => s.Party is null);
     }
 
     private static System.Numerics.Vector2 Centroid(Myria.Mono.Lib.Navigation.NavMesh mesh, int face)

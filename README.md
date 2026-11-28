@@ -53,8 +53,16 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
   a face of a room the NPC lives in (`NpcReach`). The client's tighter 2.5-unit range still
   decides what it offers.
 
-**Next, rest of P4:** chat, parties (shared XP, loot master), ground loot online, the map's
-visited areas.
+**P4, slice 2 (chat and parties): done in code, not yet play-tested.**
+- Chat (`SendChat`): say (everyone within sight), party, global and whispers; 500 characters at
+  most, 5 messages per 5 seconds. The realm's notices go out as codes the client words itself.
+- Parties (`World/Parties`, in memory): up to 5, invite (expires after a minute), accept, decline,
+  leave, kick, hand over the lead; leaving the world leaves the party. Every snapshot carries the
+  party (each member's level, health, nearby or not) for the party frames.
+- In a fight, party members standing in the monster's area share the kill even without hitting
+  it, and group heals and buffs reach members nearby. Loot stays one roll per player.
+
+**Next, rest of P4:** ground loot online, the map's visited areas.
 
 ## Layout
 

@@ -119,6 +119,20 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public ActionReply<HealActionResult> Heal(string npcId)
         => world.Act(Conn, new HealActionResult(false, NotInWorld, 0, 0, 0, 0), r => r.Heal(npcId ?? ""), r => r.Success);
 
+    // ── Chat and parties (P4) ─────────────────────────────────────────────────
+
+    /// <summary>A chat line on <paramref name="channel"/> (<see cref="ChatChannels"/>);
+    /// <paramref name="target"/> is the character name for whispers.</summary>
+    public Task SendChat(string channel, string text, string? target = null)
+        => world.ChatAsync(Conn, channel ?? "", text ?? "", target);
+
+    public Task InviteToParty(string characterName) => world.InviteToPartyAsync(Conn, characterName ?? "");
+    public Task AcceptPartyInvite()                 => world.AcceptPartyInviteAsync(Conn);
+    public Task DeclinePartyInvite()                => world.DeclinePartyInviteAsync(Conn);
+    public Task LeaveParty()                        => world.LeavePartyAsync(Conn);
+    public Task KickFromParty(string characterName) => world.KickFromPartyAsync(Conn, characterName ?? "");
+    public Task TransferPartyLeader(string characterName) => world.TransferPartyLeaderAsync(Conn, characterName ?? "");
+
     /// <summary>An item reference from the wire, with a null id made harmless.</summary>
     private static ItemRef Safe(ItemRef item) => item with { Id = item.Id ?? "" };
 }
