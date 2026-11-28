@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Myria.Lib.Core.Models.Dto;
+using Myria.Mono.Lib.Actions;
 using Myria.Mono.Lib.Net;
 using Myria.Mono.Lib.Simulation;
 using Myria.Server.MonoRealm.Services;
@@ -69,4 +71,54 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     /// the sim's <see cref="TravelResult"/> (as its name).</summary>
     public string TravelTo(int roomId)
         => world.With(Context.ConnectionId, TravelResult.Unavailable, (sim, id) => sim.TravelTo(id, roomId)).ToString();
+
+    // ── Non-combat actions (P4): the shared CharacterActions rules on the realm's character ──
+
+    /// <summary>Reason code when the connection has no character in the world.</summary>
+    public const string NotInWorld = "not_in_world";
+
+    private string Conn => Context.ConnectionId;
+
+    public ActionReply<GatherActionResult> Gather(int roomId)
+        => world.Act(Conn, new GatherActionResult(false, NotInWorld, null, 0, 0, null), r => r.Gather(roomId), r => r.Success);
+
+    public ActionReply<CraftActionResult> Craft(string npcId, string recipeOutputId, int quantity)
+        => world.Act(Conn, new CraftActionResult(false, NotInWorld, null, 0, 0, null),
+                     r => r.Craft(npcId ?? "", recipeOutputId ?? "", quantity), r => r.Success);
+
+    public ActionReply<UpgradeActionResult> Upgrade(string npcId, ItemRef item)
+        => world.Act(Conn, new UpgradeActionResult(false, NotInWorld, null, 0, 0, null),
+                     r => r.Upgrade(npcId ?? "", Safe(item)), r => r.Success);
+
+    public ActionReply<NpcShopBuyResult> Buy(string npcId, string itemId, int quantity)
+        => world.Act(Conn, new NpcShopBuyResult(false, NotInWorld, 0, 0),
+                     r => r.Buy(npcId ?? "", itemId ?? "", quantity), r => r.Success);
+
+    public ActionReply<NpcSellResult> Sell(string npcId, ItemRef item, int quantity)
+        => world.Act(Conn, new NpcSellResult(false, NotInWorld, 0, 0),
+                     r => r.Sell(npcId ?? "", Safe(item), quantity), r => r.Success);
+
+    public ActionReply<GameActionResult> AcceptQuest(string questId)
+        => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.AcceptQuest(questId ?? ""), r => r.Success);
+
+    public ActionReply<GameActionResult> TurnInQuest(string questId)
+        => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.TurnInQuest(questId ?? ""), r => r.Success);
+
+    public ActionReply<EquipItemResult> Equip(ItemRef item)
+        => world.Act(Conn, new EquipItemResult(false, NotInWorld), r => r.Equip(Safe(item)), r => r.Success);
+
+    public ActionReply<GameActionResult> Unequip(string slot)
+        => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.Unequip(slot ?? ""), r => r.Success);
+
+    public ActionReply<GameActionResult> ChangeClass(string npcId, string classId)
+        => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.ChangeClass(npcId ?? "", classId ?? ""), r => r.Success);
+
+    public ActionReply<GameActionResult> SetActiveJob(string npcId, string jobId)
+        => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.SetActiveJob(npcId ?? "", jobId ?? ""), r => r.Success);
+
+    public ActionReply<HealActionResult> Heal(string npcId)
+        => world.Act(Conn, new HealActionResult(false, NotInWorld, 0, 0, 0, 0), r => r.Heal(npcId ?? ""), r => r.Success);
+
+    /// <summary>An item reference from the wire, with a null id made harmless.</summary>
+    private static ItemRef Safe(ItemRef item) => item with { Id = item.Id ?? "" };
 }

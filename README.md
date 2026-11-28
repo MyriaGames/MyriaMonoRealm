@@ -34,7 +34,7 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
   travel and respawn use them), XP, loot and quests. Saved every minute and when a player leaves.
 - The status count, the admin site's online list and kicks are live; bans, password changes,
   account renames and deletes throw the player out of the world first (which saves it).
-- Not online yet (P4): NPC services, gathering, equipping, ground loot.
+- NPC services, gathering and equipping went online with P4 (see below).
 
 **P3 (fighting together): done in code, not yet play-tested.**
 - Players see each other: every snapshot carries the other players within 80 units (name, class,
@@ -44,7 +44,17 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
 - A kill pays everyone who fought the monster and stands on its face: full XP, quest credit and
   their own loot roll each. Players who fell in the fight get the quest credit only, as in Lib.
 
-**Next, P4:** NPC services, gathering, equipping and ground loot online; chat and parties.
+**P4, slice 1 (non-combat actions): done in code, not yet play-tested.**
+- Shop (buy, sell), crafting and upgrading, quests (accept, turn in), equipping, gathering, the
+  healer, class and job changes, as hub methods (`Gather`, `Buy`, ... in `WorldHubNames`). They
+  run the same rules as offline Mono (`Myria.Mono.Lib` `CharacterActions`) on the character the
+  realm holds; the answer carries the changed character, and a save follows within 5 seconds.
+- "Is the NPC here" is checked against the map: the player must stand on, or within 15 units of,
+  a face of a room the NPC lives in (`NpcReach`). The client's tighter 2.5-unit range still
+  decides what it offers.
+
+**Next, rest of P4:** chat, parties (shared XP, loot master), ground loot online, the map's
+visited areas.
 
 ## Layout
 

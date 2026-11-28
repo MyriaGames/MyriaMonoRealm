@@ -3,6 +3,7 @@ using System.Numerics;
 using Microsoft.AspNetCore.SignalR;
 using Myria.Lib.Core.Entities.Characters;
 using Myria.Lib.Core.Services;
+using Myria.Mono.Lib.Actions;
 using Myria.Mono.Lib.Characters;
 using Myria.Mono.Lib.Navigation;
 using Myria.Mono.Lib.Net;
@@ -56,7 +57,10 @@ public sealed class WorldHost : BackgroundService
             canEnter: (c, room) => RoomService.CanEnterRoom(room, c),
             isNight:  () => _clock.IsNight,
             waypoints: Waypoints.Build(_mesh));
+        _npcReach = new NpcReach(_mesh, RoomService.GetRoomById);
     }
+
+    private readonly NpcReach _npcReach;
 
     /// <summary>For tests: the simulation and its lock.</summary>
     internal WorldSim Sim => _sim;
@@ -177,6 +181,37 @@ public sealed class WorldHost : BackgroundService
             if (input.Seq <= s.LastInputSeq) return;        // stale or replayed
             s.LastInputSeq = input.Seq;
             _sim.SetMoveDirection(s.PlayerId, dir);         // normalized by the sim
+        }
+    }
+
+    /// <summary>After a successful action, the character is saved within this time (purchases,
+    /// crafts and quest rewards are worth not losing to a crash).</summary>
+    public static readonly TimeSpan ActionSaveDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Runs a non-combat action (P4) on the connection's character with the shared rules
+    /// (<see cref="CharacterActions"/>, the same ones offline Mono runs), under the world's lock. The
+    /// realm's own answers to the rules' questions: the room is the player's face's, "is the NPC
+    /// here" is <see cref="NpcReach"/>, combat is a monster after the player. On success the reply
+    /// carries the changed character, and a save follows within <see cref="ActionSaveDelay"/>.
+    /// </summary>
+    public ActionReply<T> Act<T>(string connectionId, T notInWorld, Func<CharacterActions, T> action, Func<T, bool> succeeded)
+    {
+        lock (_gate)
+        {
+            if (!_byConnection.TryGetValue(connectionId, out var s) || _sim.GetPlayer(s.PlayerId) is not { } p)
+                return new ActionReply<T>(notInWorld, null);
+
+            var rules = new CharacterActions(p.Character,
+                currentRoomId: () => _sim.RoomOf(p.Id),
+                isNpcHere:     npcId => _npcReach.IsNear(npcId, p.Position),
+                isInCombat:    () => _sim.IsInCombat(p.Id));
+            var result = action(rules);
+            if (!succeeded(result)) return new ActionReply<T>(result, null);
+
+            var soon = DateTime.UtcNow + ActionSaveDelay;
+            if (s.NextSave > soon) s.NextSave = soon;
+            return new ActionReply<T>(result, CharacterJson.Serialize(p.Character));
         }
     }
 

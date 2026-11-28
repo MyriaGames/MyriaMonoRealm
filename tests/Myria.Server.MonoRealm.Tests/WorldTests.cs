@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Myria.Lib.Core.Entities.Characters;
+using Myria.Lib.Core.Models.Dto;
+using Myria.Mono.Lib.Actions;
 using Myria.Mono.Lib.Characters;
 using Myria.Mono.Lib.Net;
 using Myria.Server.MonoRealm.Models;
@@ -318,6 +320,72 @@ public class WorldTests : IAsyncLifetime
         }
         Assert.True((await KillFor(alice)).Amount > 0);
         Assert.True((await KillFor(bob)).Amount > 0);      // Bob fought it too: full XP as well
+    }
+
+    // ── Non-combat actions (P4) ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task Buying_FromAShopNpc_WorksNearby_ComesBackWithTheCharacter_AndIsRefusedFromAfar()
+    {
+        var p = await Connect("alice");
+        Assert.True((await p.Enter("Aria")).Ok);
+
+        // A shop NPC's room on the map; stand in the middle of its face with money to spend.
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        string npcId, itemId;
+        int shopFace;
+        lock (world.Gate)
+        {
+            var mesh = world.Sim.Mesh;
+            (shopFace, var npc) = Enumerable.Range(0, mesh.Faces.Length)
+                .SelectMany(f => (mesh.Faces[f].RoomId is int r ? Myria.Lib.Core.Services.RoomService.GetRoomById(r)?.NpcRefs : null)
+                                 ?.Select(n => (f, n)) ?? [])
+                .First(x => x.n.ItemRefs.Count > 0);
+            npcId  = npc.Id;
+            itemId = npc.ItemRefs[0].Id;
+            var player = world.Sim.Players.Single();
+            world.Sim.Teleport(player.Id, Centroid(mesh, shopFace));
+            player.Character.Money.SetBalance(200_000);   // the purse holds 300,000
+        }
+
+        var bought = await p.Connection.InvokeAsync<ActionReply<NpcShopBuyResult>>(WorldHubNames.Buy, npcId, itemId, 1);
+        Assert.True(bought.Result.Success, bought.Result.Reason);
+        var after = CharacterJson.Deserialize(bought.CharacterJson!)!;
+        Assert.Contains(after.Inventory.Items, i => string.Equals(i.Id, itemId, StringComparison.OrdinalIgnoreCase));
+
+        // Far away (the face farthest from the shop): the realm refuses, and sends no character.
+        lock (world.Gate)
+        {
+            var mesh = world.Sim.Mesh;
+            var shop = Centroid(mesh, shopFace);
+            int far = Enumerable.Range(0, mesh.Faces.Length).MaxBy(f => System.Numerics.Vector2.Distance(Centroid(mesh, f), shop));
+            world.Sim.Teleport(world.Sim.Players.Single().Id, Centroid(mesh, far));
+        }
+        var refused = await p.Connection.InvokeAsync<ActionReply<NpcShopBuyResult>>(WorldHubNames.Buy, npcId, itemId, 1);
+        Assert.Equal("npc_not_here", refused.Result.Reason);
+        Assert.Null(refused.CharacterJson);
+    }
+
+    [Fact]
+    public async Task Actions_OutsideTheWorld_OrOnMissingItems_AreRefused()
+    {
+        var p = await Connect("alice");
+        var outside = await p.Connection.InvokeAsync<ActionReply<EquipItemResult>>(WorldHubNames.Equip, new ItemRef("anything"));
+        Assert.Equal(World.WorldHub.NotInWorld, outside.Result.Reason);
+
+        await p.Enter("Aria");
+        var missing = await p.Connection.InvokeAsync<ActionReply<EquipItemResult>>(WorldHubNames.Equip, new ItemRef("no_such_item"));
+        Assert.Equal("item_not_found", missing.Result.Reason);
+        var empty = await p.Connection.InvokeAsync<ActionReply<GameActionResult>>(WorldHubNames.Unequip, "Weapon");
+        Assert.False(empty.Result.Success);
+    }
+
+    private static System.Numerics.Vector2 Centroid(Myria.Mono.Lib.Navigation.NavMesh mesh, int face)
+    {
+        var idx = mesh.Faces[face].VertexIndices;
+        var sum = System.Numerics.Vector2.Zero;
+        foreach (int i in idx) sum += mesh.Vertices[i];
+        return sum / idx.Length;
     }
 
     // ── Operator API ──────────────────────────────────────────────────────────
