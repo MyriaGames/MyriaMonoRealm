@@ -266,6 +266,60 @@ public class WorldTests : IAsyncLifetime
         Assert.True(after.Experience + after.Level * 1_000_000L > xpBefore);
     }
 
+    // ── Several players (P3) ──────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TwoPlayers_SeeEachOther_FightOneMonster_AndBothArePaid()
+    {
+        var (race, cls) = ValidPair();
+        (await _realm.ClientFor("bob").PostAsJsonAsync("/api/characters",
+            new CreateCharacterRequest { Name = "Brom", Race = race, Class = cls })).EnsureSuccessStatusCode();
+        var alice = await Connect("alice");
+        var bob   = await Connect("bob");
+        Assert.True((await alice.Enter("Aria")).Ok);
+        Assert.True((await bob.Enter("Brom")).Ok);
+
+        // Both next to one monster; each has hit it once already (threat), it has 1 HP left.
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        int monsterId;
+        lock (world.Gate)
+        {
+            var face = Enumerable.Range(0, world.Sim.Mesh.Faces.Length)
+                .First(f => world.Sim.MonstersOnFace(f).Count > 0);
+            var monster = world.Sim.MonstersOnFace(face)[0];
+            foreach (var (player, dx) in world.Sim.Players.Zip(new[] { 0.5f, -0.5f }))
+            {
+                world.Sim.Teleport(player.Id, monster.Position + new System.Numerics.Vector2(dx, 0f));
+                monster.AddThreat(player.Id, 1f);
+            }
+            monster.Data.CurrentHealth = 1;
+            monster.Data.Stats.Dexterity = 0;
+            monsterId = monster.Id;
+        }
+
+        // Each sees the other, by name, in its snapshots.
+        var seen = await alice.NextSnapshot(s => s.Players.Any(o => o.Name == "Brom"));
+        Assert.DoesNotContain(seen.Players, o => o.Name == "Aria");
+        Assert.Contains((await bob.NextSnapshot(s => s.Players.Count > 0)).Players, o => o.Name == "Aria");
+
+        await alice.Connection.InvokeAsync(WorldHubNames.SetTarget, (int?)monsterId);
+        await alice.Connection.InvokeAsync(WorldHubNames.StartAutoAttack);
+
+        async Task<NetEvent> KillFor(Player p)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline)
+            {
+                while (p.Events.TryDequeue(out var e))
+                    if (e.Kind == NetEventKind.MonsterKilled && e.MonsterId == monsterId) return e;
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("No kill event.");
+        }
+        Assert.True((await KillFor(alice)).Amount > 0);
+        Assert.True((await KillFor(bob)).Amount > 0);      // Bob fought it too: full XP as well
+    }
+
     // ── Operator API ──────────────────────────────────────────────────────────
 
     [Fact]

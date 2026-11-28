@@ -36,7 +36,15 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
   account renames and deletes throw the player out of the world first (which saves it).
 - Not online yet (P4): NPC services, gathering, equipping, ground loot.
 
-**Next, P3:** several players fighting the same monsters (interest management, group rules).
+**P3 (fighting together): done in code, not yet play-tested.**
+- Players see each other: every snapshot carries the other players within 80 units (name, class,
+  level, position, health), next to the monsters on the player's own face.
+- Monsters keep Lib's aggro per player (attacks, skills and poison ticks earn threat, taunting
+  skills more) and go for whoever has the most, so a Knight can hold them off the damage dealers.
+- A kill pays everyone who fought the monster and stands on its face: full XP, quest credit and
+  their own loot roll each. Players who fell in the fight get the quest credit only, as in Lib.
+
+**Next, P4:** NPC services, gathering, equipping and ground loot online; chat and parties.
 
 ## Layout
 
