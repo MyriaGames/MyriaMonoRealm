@@ -71,6 +71,10 @@ namespace Myria.Server.MonoRealm.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DiscoveredWaypoints")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("LastSaved")
                         .HasColumnType("TEXT");
 

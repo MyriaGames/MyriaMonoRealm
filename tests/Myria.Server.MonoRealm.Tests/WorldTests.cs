@@ -201,6 +201,71 @@ public class WorldTests : IAsyncLifetime
         Assert.Equal(stored.Z!.Value, again.Z, 2);
     }
 
+    [Fact]
+    public async Task Waypoints_AreTheRealms_AndSurviveLeaving()
+    {
+        var p = await Connect("alice");
+        await p.Enter("Aria");
+        var snap = await p.NextSnapshot();
+
+        // Travel is checked by the realm: nowhere near a shrine, or to one never discovered, it refuses.
+        string travel = await p.Connection.InvokeAsync<string>(WorldHubNames.TravelTo, 99999);
+        Assert.Contains(travel, new[] { "NotAtWaypoint", "NotDiscovered" });
+
+        await p.Connection.InvokeAsync(WorldHubNames.LeaveWorld);
+        using var scope = _realm.Services.CreateScope();
+        var stored = await scope.ServiceProvider.GetRequiredService<CharacterStore>().LoadForWorldAsync("alice", "Aria");
+        Assert.Equal(snap.Self.Waypoints.Order(), stored!.Waypoints.Order());
+    }
+
+    [Fact]
+    public async Task Killing_AMonster_ComesBackAsEvents_AndAnUpdatedCharacter()
+    {
+        var p = await Connect("alice");
+        var entered = await p.Enter("Aria");
+        long xpBefore = CharacterJson.Deserialize(entered.CharacterJson!)!.Experience
+                      + CharacterJson.Deserialize(entered.CharacterJson!)!.Level * 1_000_000L;
+
+        // Put the player next to a monster with 1 HP (test setup through the world's own lock).
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        int monsterId;
+        lock (world.Gate)
+        {
+            var player = world.Sim.Players.Single();
+            var face = Enumerable.Range(0, world.Sim.Mesh.Faces.Length)
+                .First(f => world.Sim.MonstersOnFace(f).Count > 0);
+            var monster = world.Sim.MonstersOnFace(face)[0];
+            world.Sim.Teleport(player.Id, monster.Position + new System.Numerics.Vector2(0.5f, 0f));
+            monster.Data.CurrentHealth = 1;
+            monster.Data.Stats.Dexterity = 0;   // no dodging the test's swing
+            monsterId = monster.Id;
+        }
+
+        await p.Connection.InvokeAsync(WorldHubNames.SetTarget, (int?)monsterId);
+        await p.Connection.InvokeAsync(WorldHubNames.StartAutoAttack);
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        NetEvent? kill = null;
+        while (kill is null && DateTime.UtcNow < deadline)
+        {
+            while (p.Events.TryDequeue(out var e))
+                if (e.Kind == NetEventKind.MonsterKilled && e.MonsterId == monsterId) kill = e;
+            await Task.Delay(20);
+        }
+        Assert.NotNull(kill);
+        Assert.True(kill!.Amount > 0);                           // XP
+
+        string? json = null;
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (json is null && DateTime.UtcNow < deadline)
+        {
+            p.Characters.TryDequeue(out json);
+            await Task.Delay(20);
+        }
+        var after = CharacterJson.Deserialize(json!)!;
+        Assert.True(after.Experience + after.Level * 1_000_000L > xpBefore);
+    }
+
     // ── Operator API ──────────────────────────────────────────────────────────
 
     [Fact]

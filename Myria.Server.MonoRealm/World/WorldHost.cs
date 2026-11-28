@@ -54,7 +54,8 @@ public sealed class WorldHost : BackgroundService
         _sim = new WorldSim(_mesh, layout,
             roomById: RoomService.GetRoomById,
             canEnter: (c, room) => RoomService.CanEnterRoom(room, c),
-            isNight:  () => _clock.IsNight);
+            isNight:  () => _clock.IsNight,
+            waypoints: Waypoints.Build(_mesh));
     }
 
     /// <summary>For tests: the simulation and its lock.</summary>
@@ -112,7 +113,7 @@ public sealed class WorldHost : BackgroundService
             var start = SpawnLocator.ResolveStart(_mesh, saved, character.CurrentRoomId, CanEnterRoom(character));
 
             var session = new Session(++_nextPlayerId, context.ConnectionId, user, stored.Name, context);
-            _sim.AddPlayer(session.PlayerId, character, start);
+            _sim.AddPlayer(session.PlayerId, character, start, stored.Waypoints);
             _sessions[session.PlayerId] = session;
             _byConnection[context.ConnectionId] = session;
             _log.LogInformation("{User} entered the world as {Character}", user, stored.Name);
@@ -179,15 +180,15 @@ public sealed class WorldHost : BackgroundService
         }
     }
 
-    /// <summary>Respawns a dead player: nearest usable spot to where it fell, as offline without waypoints.</summary>
+    /// <summary>Respawns a dead player at the nearest waypoint it has discovered (the realm's
+    /// record, so it can be trusted), else the world origin.</summary>
     public void Respawn(string connectionId)
     {
         lock (_gate)
         {
             if (!_byConnection.TryGetValue(connectionId, out var s)) return;
-            if (_sim.GetPlayer(s.PlayerId) is not { IsDead: true } p) return;
-            var spot = SpawnLocator.ResolveRespawn(_mesh, p.Position, [], CanEnterRoom(p.Character));
-            _sim.Respawn(s.PlayerId, spot);
+            if (_sim.GetPlayer(s.PlayerId) is not { IsDead: true }) return;
+            _sim.RespawnAtNearestWaypoint(s.PlayerId);
             s.CharacterChanged = true;
         }
     }
@@ -235,6 +236,7 @@ public sealed class WorldHost : BackgroundService
                 if (!_sessions.TryGetValue(e.PlayerId, out var s)) continue;
                 if (WorldMessages.Event(e) is { } net) s.Outbox.Add(net);
                 if (WorldMessages.ChangesCharacter(e)) s.CharacterChanged = true;
+                if (WorldMessages.WorthSaving(e)) s.NextSave = DateTime.MinValue;   // save this tick
             }
 
             bool snapshotTick = _tick % SnapshotEvery == 0;
@@ -276,7 +278,8 @@ public sealed class WorldHost : BackgroundService
     {
         if (_sim.GetPlayer(s.PlayerId) is not { } p) return null;
         var c = p.Character;
-        return new WorldSave(s.Name, c.Race, c.Class, c.Level, CharacterJson.Serialize(c), p.Position.X, p.Position.Y);
+        return new WorldSave(s.Name, c.Race, c.Class, c.Level, CharacterJson.Serialize(c), p.Position.X, p.Position.Y,
+                             p.DiscoveredWaypoints.ToList());
     }
 
     private async Task SaveAsync(string user, WorldSave save)

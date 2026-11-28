@@ -63,7 +63,7 @@ public class CharacterStore(MonoRealmDbContext db)
     public async Task<WorldLoad?> LoadForWorldAsync(string user, string name) =>
         await db.Characters.AsNoTracking()
             .Where(c => c.UserId == user && c.Name == name)
-            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ))
+            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ, c.DiscoveredWaypoints))
             .FirstOrDefaultAsync();
 
     /// <summary>Saves a character from the world (serialized there, under the world's lock); false
@@ -78,6 +78,7 @@ public class CharacterStore(MonoRealmDbContext db)
         row.Data      = save.Json;
         row.PosX      = save.X;
         row.PosZ      = save.Z;
+        row.DiscoveredWaypoints = string.Join(",", save.Waypoints);
         row.LastSaved = DateTime.UtcNow;
         await db.SaveChangesAsync();
         return true;
@@ -95,10 +96,18 @@ public class CharacterStore(MonoRealmDbContext db)
 }
 
 /// <summary>A stored character as the world loads it.</summary>
-public sealed record WorldLoad(string Name, string Json, float? X, float? Z);
+public sealed record WorldLoad(string Name, string Json, float? X, float? Z, string DiscoveredWaypoints)
+{
+    /// <summary>The discovered waypoints' room ids (unparseable entries skipped).</summary>
+    public IEnumerable<int> Waypoints => DiscoveredWaypoints
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(s => int.TryParse(s, out int id) ? id : (int?)null)
+        .OfType<int>();
+}
 
 /// <summary>A character as the world saves it.</summary>
-public sealed record WorldSave(string Name, string Race, string Class, int Level, string Json, float X, float Z);
+public sealed record WorldSave(string Name, string Race, string Class, int Level, string Json, float X, float Z,
+                               IReadOnlyCollection<int> Waypoints);
 
 internal static class MonoCharacterMapping
 {

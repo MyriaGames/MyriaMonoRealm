@@ -30,6 +30,10 @@ public class MonoCharacter
     public float? PosX { get; set; }
     public float? PosZ { get; set; }
 
+    /// <summary>Room ids of the waypoint shrines the character has discovered, comma-separated. The
+    /// realm owns discovery (the client can't claim one), and respawn and fast travel use it.</summary>
+    public string DiscoveredWaypoints { get; set; } = string.Empty;
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime LastSaved { get; set; } = DateTime.UtcNow;
 

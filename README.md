@@ -24,9 +24,19 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
 - Same hardening as the classic realm: refuses to start in Production with placeholder secrets or
   without HTTPS, rate limits, security log lines in the shared format.
 
-**Next, P2:** the tick loop running the shared simulation (`Myria.Mono.Lib`'s `WorldSim`)
-authoritatively for one player, with a SignalR game connection. Until then nobody is ever
-"online" here.
+**P2 (the world): done in code, not yet play-tested.**
+- `World/WorldHost` runs one `Myria.Mono.Lib` `WorldSim` at 20 ticks a second and never pauses.
+  Each player gets a snapshot of its part of the map 10 times a second, events as they happen,
+  and its character again after kills and deaths.
+- `World/WorldHub` (`/hubs/world`, the login token as `?access_token=`): enter the world with one
+  character per account, move, target, auto-attack, skills, fast travel, respawn, leave.
+- The realm decides and stores everything that matters: position, discovered waypoints (fast
+  travel and respawn use them), XP, loot and quests. Saved every minute and when a player leaves.
+- The status count, the admin site's online list and kicks are live; bans, password changes,
+  account renames and deletes throw the player out of the world first (which saves it).
+- Not online yet (P4): NPC services, gathering, equipping, ground loot.
+
+**Next, P3:** several players fighting the same monsters (interest management, group rules).
 
 ## Layout
 

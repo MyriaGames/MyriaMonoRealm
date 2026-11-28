@@ -64,4 +64,9 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     }
 
     public void Respawn() => world.Respawn(Context.ConnectionId);
+
+    /// <summary>Fast travel from the shrine the player stands at to a discovered one; the answer is
+    /// the sim's <see cref="TravelResult"/> (as its name).</summary>
+    public string TravelTo(int roomId)
+        => world.With(Context.ConnectionId, TravelResult.Unavailable, (sim, id) => sim.TravelTo(id, roomId)).ToString();
 }
