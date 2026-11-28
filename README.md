@@ -69,7 +69,14 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
 - The faces a character has walked on are stored (`VisitedFaces`) and come back with
   `EnterWorld`, so the world map stays explored between sessions.
 
-**Next:** play-testing P2 to P4 together; then trading (and with it a party loot master).
+**Trading (MP5): done in code, not yet play-tested.**
+- `ProposeTrade` (within 15 units), `AcceptTrade`/`DeclineTrade`, `OfferTradeItem`,
+  `RemoveTradeLine`, `SetTradeGold`, `ReadyTrade`, `CancelTrade`; the realm pushes the window's
+  state (`Trade`) to both sides after every change. Any change clears both ready marks.
+- The swap runs under the world's lock with Mono.Lib's `TradeRules` (equipment moves as the piece
+  itself, upgrades kept; coins 1:1; everything re-checked), and both characters are saved at once.
+
+**Next:** play-testing; the party loot master.
 
 ## Layout
 

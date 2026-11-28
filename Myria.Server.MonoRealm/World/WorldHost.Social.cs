@@ -16,7 +16,7 @@ public sealed partial class WorldHost
 
     private readonly Parties _parties = new();
 
-    private readonly record struct Send(string Connection, string Method, object Payload);
+    private readonly record struct Send(string Connection, string Method, object? Payload);
 
     // ── Chat ──────────────────────────────────────────────────────────────────
 

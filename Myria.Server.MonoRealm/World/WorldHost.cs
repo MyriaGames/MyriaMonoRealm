@@ -133,18 +133,19 @@ public sealed partial class WorldHost : BackgroundService
     {
         WorldSave? save;
         string? user;
-        List<Send> partyNotices;
+        List<Send> exitNotices;
         lock (_gate)
         {
             if (!_byConnection.Remove(connectionId, out var session)) return;
-            partyNotices = LeavePartyOnExit(session);
+            exitNotices = LeavePartyOnExit(session);
+            exitNotices.AddRange(LeaveTradeOnExit(session));
             _sessions.Remove(session.PlayerId);
             save = SaveOf(session);
             user = session.User;
             _sim.RemovePlayer(session.PlayerId);
             _log.LogInformation("{User} left the world ({Character})", session.User, session.Name);
         }
-        await DispatchAsync(partyNotices);
+        await DispatchAsync(exitNotices);
         if (save is not null) await SaveAsync(user, save);
     }
 

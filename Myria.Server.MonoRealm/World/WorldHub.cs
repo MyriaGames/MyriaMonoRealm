@@ -121,6 +121,17 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
 
     public ActionReply<PickupResult> PickUpLoot() => world.PickUpLoot(Conn);
 
+    // ── Trading (MP5) ─────────────────────────────────────────────────────────
+
+    public Task ProposeTrade(string targetName) => world.ProposeTradeAsync(Conn, targetName);
+    public Task AcceptTrade() => world.AcceptTradeAsync(Conn);
+    public Task DeclineTrade() => world.DeclineTradeAsync(Conn);
+    public Task OfferTradeItem(ItemRef item, int quantity) => world.OfferTradeItemAsync(Conn, Safe(item), quantity);
+    public Task RemoveTradeLine(int index) => world.RemoveTradeLineAsync(Conn, index);
+    public Task SetTradeGold(long amount) => world.SetTradeGoldAsync(Conn, amount);
+    public Task ReadyTrade() => world.ReadyTradeAsync(Conn);
+    public Task CancelTrade() => world.CancelTradeAsync(Conn);
+
     // ── Chat and parties (P4) ─────────────────────────────────────────────────
 
     /// <summary>A chat line on <paramref name="channel"/> (<see cref="ChatChannels"/>);

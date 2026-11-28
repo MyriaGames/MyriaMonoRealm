@@ -10,6 +10,7 @@ using Myria.Mono.Lib.Actions;
 using Myria.Mono.Lib.Characters;
 using Myria.Mono.Lib.Net;
 using Myria.Mono.Lib.Simulation;
+using Myria.Mono.Lib.Trading;
 using Myria.Server.MonoRealm.Models;
 using Myria.Server.MonoRealm.Services;
 using Xunit;
@@ -66,6 +67,8 @@ public class WorldTests : IAsyncLifetime
         connection.On<string>(WorldHubNames.Kicked, reason => player.Kicked.TrySetResult(reason));
         connection.On<ChatLine>(WorldHubNames.Chat, line => player.Chat.Enqueue(line));
         connection.On<string>(WorldHubNames.PartyInvite, from => player.Invites.Enqueue(from));
+        connection.On<string>(WorldHubNames.TradeInvite, from => player.TradeInvites.Enqueue(from));
+        connection.On<TradeState?>(WorldHubNames.Trade, state => player.Trades.Enqueue(state));
         await connection.StartAsync();
         _connections.Add(connection);
         return player;
@@ -79,6 +82,21 @@ public class WorldTests : IAsyncLifetime
         public ConcurrentQueue<string> Characters { get; } = new();
         public ConcurrentQueue<ChatLine> Chat { get; } = new();
         public ConcurrentQueue<string> Invites { get; } = new();
+        public ConcurrentQueue<string> TradeInvites { get; } = new();
+        public ConcurrentQueue<TradeState?> Trades { get; } = new();
+
+        /// <summary>The next trade window update that matches (null: the window closed).</summary>
+        public async Task<TradeState?> NextTrade(Func<TradeState?, bool> match)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline)
+            {
+                while (Trades.TryDequeue(out var t))
+                    if (match(t)) return t;
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("No matching trade update.");
+        }
         public TaskCompletionSource<string> Kicked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<EnterWorldResult> Enter(string name) =>
@@ -501,6 +519,110 @@ public class WorldTests : IAsyncLifetime
         await bob.Connection.InvokeAsync(WorldHubNames.LeaveWorld);
         Assert.Equal(ChatCodes.Disbanded, (await NextChat(alice, l => l.Code == ChatCodes.Disbanded)).Code);
         await alice.NextSnapshot(s => s.Party is null);
+    }
+
+    // ── Trading (MP5) ─────────────────────────────────────────────────────────
+
+    /// <summary>Alice proposes, Bob accepts: both have the trade window open.</summary>
+    private async Task<(Player Alice, Player Bob)> Trading()
+    {
+        var (alice, bob) = await TwoInTheWorld();
+        await alice.Connection.InvokeAsync(WorldHubNames.ProposeTrade, "brom");
+        Assert.Equal("Brom", (await NextChat(alice, l => l.Code == ChatCodes.TradeInviteSent)).Args![0]);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        string? from = null;
+        while (from is null && DateTime.UtcNow < deadline) { bob.TradeInvites.TryDequeue(out from); await Task.Delay(20); }
+        Assert.Equal("Aria", from);
+        await bob.Connection.InvokeAsync(WorldHubNames.AcceptTrade);
+        Assert.Equal("Brom", (await alice.NextTrade(t => t is not null))!.Partner);
+        Assert.Equal("Aria", (await bob.NextTrade(t => t is not null))!.Partner);
+        return (alice, bob);
+    }
+
+    private T InWorld<T>(string name, Func<Character, T> read)
+    {
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        lock (world.Gate) return read(world.Sim.Players.Single(p => p.Character.Name == name).Character);
+    }
+
+    [Fact]
+    public async Task Trade_UpgradedSwordAndCoins_ChangeHands_BothAreSaved()
+    {
+        var (alice, bob) = await Trading();
+        InWorld("Aria", c =>
+        {
+            var sword = (Myria.Lib.Core.Entities.Items.EquipmentItem)Myria.Lib.Core.Services.Builder.ItemFactory.CreateItem("iron_sword")!;
+            sword.UpgradeLevel = 3;
+            c.Inventory.Items.Clear();
+            c.Inventory.AddItem(sword, c);
+            c.Money.SetBalance(5_000);
+            return 0;
+        });
+        long bobCoins = InWorld("Brom", c => c.Money.Balance.BronzeTotal);
+
+        await alice.Connection.InvokeAsync(WorldHubNames.OfferTradeItem, new ItemRef("iron_sword", 0), 1);
+        await alice.Connection.InvokeAsync(WorldHubNames.SetTradeGold, 2_000L);
+        var seen = await bob.NextTrade(t => t is { TheirGold: 2_000 });
+        Assert.Equal(3, Assert.Single(seen!.Theirs).UpgradeLevel);
+
+        // Ready marks clear when an offer changes.
+        await bob.Connection.InvokeAsync(WorldHubNames.ReadyTrade);
+        await alice.NextTrade(t => t is { TheyAreReady: true });
+        await alice.Connection.InvokeAsync(WorldHubNames.SetTradeGold, 1_000L);
+        await alice.NextTrade(t => t is { TheyAreReady: false, MyGold: 1_000 });
+
+        await bob.Connection.InvokeAsync(WorldHubNames.ReadyTrade);
+        await alice.Connection.InvokeAsync(WorldHubNames.ReadyTrade);
+        Assert.Equal("Brom", (await NextChat(alice, l => l.Code == ChatCodes.TradeDone)).Args![0]);
+        Assert.Null(await bob.NextTrade(t => t is null));
+
+        Assert.Equal(4_000, InWorld("Aria", c => c.Money.Balance.BronzeTotal));
+        Assert.Equal(bobCoins + 1_000, InWorld("Brom", c => c.Money.Balance.BronzeTotal));
+        Assert.Equal(3, InWorld("Brom", c => c.Inventory.Items.OfType<Myria.Lib.Core.Entities.Items.EquipmentItem>().Single(i => i.Id == "iron_sword").UpgradeLevel));
+
+        using var scope = _realm.Services.CreateScope();
+        var stored = await scope.ServiceProvider.GetRequiredService<CharacterStore>().LoadForWorldAsync("bob", "Brom");
+        var saved = Myria.Mono.Lib.Characters.CharacterJson.Deserialize(stored!.Json)!;
+        Assert.Contains(saved.Inventory.Items, i => i is Myria.Lib.Core.Entities.Items.EquipmentItem { Id: "iron_sword", UpgradeLevel: 3 });
+        Assert.Equal(bobCoins + 1_000, saved.Money.Balance.BronzeTotal);
+    }
+
+    [Fact]
+    public async Task Trade_TooFarApart_OrAPartnerLeaving_EndsIt()
+    {
+        var (alice, bob) = await TwoInTheWorld();
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        lock (world.Gate)
+        {
+            var players = world.Sim.Players.ToList();
+            world.Sim.Teleport(players[1].Id, players[0].Position + new System.Numerics.Vector2(World.WorldHost.TradeRange + 5f, 0f));
+        }
+        await alice.Connection.InvokeAsync(WorldHubNames.ProposeTrade, "Brom");
+        Assert.Equal(ChatCodes.TradeTooFar, (await NextChat(alice, l => l.Code is ChatCodes.TradeTooFar or ChatCodes.TradeInviteSent)).Code);
+
+        lock (world.Gate)
+        {
+            var players = world.Sim.Players.ToList();
+            world.Sim.Teleport(players[1].Id, players[0].Position + new System.Numerics.Vector2(1f, 0f));
+        }
+        await alice.Connection.InvokeAsync(WorldHubNames.ProposeTrade, "Brom");
+        await NextChat(alice, l => l.Code == ChatCodes.TradeInviteSent);
+        await bob.Connection.InvokeAsync(WorldHubNames.AcceptTrade);
+        await alice.NextTrade(t => t is not null);
+
+        await bob.Connection.InvokeAsync(WorldHubNames.LeaveWorld);
+        Assert.Equal("Brom", (await NextChat(alice, l => l.Code == ChatCodes.TradeCancelled)).Args![0]);
+        Assert.Null(await alice.NextTrade(t => t is null));
+    }
+
+    [Fact]
+    public async Task Trade_OfferingWhatYouDontHave_IsRefused()
+    {
+        var (alice, _) = await Trading();
+        await alice.Connection.InvokeAsync(WorldHubNames.OfferTradeItem, new ItemRef("no_such_item", 0), 1);
+        Assert.Equal(TradeRules.NotOwned, (await NextChat(alice, l => l.Code == ChatCodes.TradeRefused)).Args![0]);
+        await alice.Connection.InvokeAsync(WorldHubNames.SetTradeGold, 999_999_999L);
+        Assert.Equal(TradeRules.GoldNotOwned, (await NextChat(alice, l => l.Code == ChatCodes.TradeRefused)).Args![0]);
     }
 
     private static System.Numerics.Vector2 Centroid(Myria.Mono.Lib.Navigation.NavMesh mesh, int face)
