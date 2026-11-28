@@ -119,11 +119,12 @@ public sealed partial class WorldHost : BackgroundService
             var start = SpawnLocator.ResolveStart(_mesh, saved, character.CurrentRoomId, CanEnterRoom(character));
 
             var session = new Session(++_nextPlayerId, context.ConnectionId, user, stored.Name, context);
-            _sim.AddPlayer(session.PlayerId, character, start, stored.Waypoints);
+            var player = _sim.AddPlayer(session.PlayerId, character, start, stored.Waypoints, stored.Faces);
             _sessions[session.PlayerId] = session;
             _byConnection[context.ConnectionId] = session;
             _log.LogInformation("{User} entered the world as {Character}", user, stored.Name);
-            return new EnterWorldResult(true, null, CharacterJson.Serialize(character), start.X, start.Y, _clock.TimeOfDay);
+            return new EnterWorldResult(true, null, CharacterJson.Serialize(character), start.X, start.Y, _clock.TimeOfDay,
+                                        player.VisitedFaces.Order().ToList());
         }
     }
 
@@ -201,17 +202,23 @@ public sealed partial class WorldHost : BackgroundService
     /// carries the changed character, and a save follows within <see cref="ActionSaveDelay"/>.
     /// </summary>
     public ActionReply<T> Act<T>(string connectionId, T notInWorld, Func<CharacterActions, T> action, Func<T, bool> succeeded)
+        => ActOn(connectionId, notInWorld, p => action(new CharacterActions(p.Character,
+                currentRoomId: () => _sim.RoomOf(p.Id),
+                isNpcHere:     npcId => _npcReach.IsNear(npcId, p.Position),
+                isInCombat:    () => _sim.IsInCombat(p.Id))), succeeded);
+
+    /// <summary>Picks up the player's loot within reach (P4; the sim's rule, offline's too).</summary>
+    public ActionReply<PickupResult> PickUpLoot(string connectionId)
+        => ActOn(connectionId, PickupResult.Nothing, p => _sim.PickUpLoot(p.Id), r => r.PickedUp.Count > 0);
+
+    private ActionReply<T> ActOn<T>(string connectionId, T notInWorld, Func<SimPlayer, T> action, Func<T, bool> succeeded)
     {
         lock (_gate)
         {
             if (!_byConnection.TryGetValue(connectionId, out var s) || _sim.GetPlayer(s.PlayerId) is not { } p)
                 return new ActionReply<T>(notInWorld, null);
 
-            var rules = new CharacterActions(p.Character,
-                currentRoomId: () => _sim.RoomOf(p.Id),
-                isNpcHere:     npcId => _npcReach.IsNear(npcId, p.Position),
-                isInCombat:    () => _sim.IsInCombat(p.Id));
-            var result = action(rules);
+            var result = action(p);
             if (!succeeded(result)) return new ActionReply<T>(result, null);
 
             var soon = DateTime.UtcNow + ActionSaveDelay;
@@ -319,7 +326,7 @@ public sealed partial class WorldHost : BackgroundService
         if (_sim.GetPlayer(s.PlayerId) is not { } p) return null;
         var c = p.Character;
         return new WorldSave(s.Name, c.Race, c.Class, c.Level, CharacterJson.Serialize(c), p.Position.X, p.Position.Y,
-                             p.DiscoveredWaypoints.ToList());
+                             p.DiscoveredWaypoints.ToList(), p.VisitedFaces.ToList());
     }
 
     private async Task SaveAsync(string user, WorldSave save)

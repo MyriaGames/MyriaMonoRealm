@@ -9,6 +9,7 @@ using Myria.Lib.Core.Models.Dto;
 using Myria.Mono.Lib.Actions;
 using Myria.Mono.Lib.Characters;
 using Myria.Mono.Lib.Net;
+using Myria.Mono.Lib.Simulation;
 using Myria.Server.MonoRealm.Models;
 using Myria.Server.MonoRealm.Services;
 using Xunit;
@@ -222,6 +223,38 @@ public class WorldTests : IAsyncLifetime
         using var scope = _realm.Services.CreateScope();
         var stored = await scope.ServiceProvider.GetRequiredService<CharacterStore>().LoadForWorldAsync("alice", "Aria");
         Assert.Equal(snap.Self.Waypoints.Order(), stored!.Waypoints.Order());
+    }
+
+    [Fact]
+    public async Task TheMapsExploredFaces_AreTheRealms_AndComeBackOnEntering()
+    {
+        var p = await Connect("alice");
+        var first = await p.Enter("Aria");
+        var snap = await p.NextSnapshot();
+        Assert.Contains(snap.Self.Face, first.VisitedFaces!);           // where it stands counts at once
+
+        await p.Connection.InvokeAsync(WorldHubNames.LeaveWorld);
+        using var scope = _realm.Services.CreateScope();
+        var stored = await scope.ServiceProvider.GetRequiredService<CharacterStore>().LoadForWorldAsync("alice", "Aria");
+        Assert.Contains(snap.Self.Face, stored!.Faces);
+
+        var again = await p.Enter("Aria");
+        Assert.Contains(snap.Self.Face, again.VisitedFaces!);
+    }
+
+    [Fact]
+    public async Task PickingUpLoot_WithNoneNearby_FindsNothing_AndSnapshotsCarryNoDrops()
+    {
+        var p = await Connect("alice");
+        var outside = await p.Connection.InvokeAsync<ActionReply<PickupResult>>(WorldHubNames.PickUpLoot);
+        Assert.False(outside.Result.Nearby);
+
+        await p.Enter("Aria");
+        var snap = await p.NextSnapshot();
+        Assert.Empty(snap.Drops!);
+        var none = await p.Connection.InvokeAsync<ActionReply<PickupResult>>(WorldHubNames.PickUpLoot);
+        Assert.False(none.Result.Nearby);
+        Assert.Null(none.CharacterJson);
     }
 
     [Fact]

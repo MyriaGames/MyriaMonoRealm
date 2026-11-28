@@ -119,6 +119,8 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public ActionReply<HealActionResult> Heal(string npcId)
         => world.Act(Conn, new HealActionResult(false, NotInWorld, 0, 0, 0, 0), r => r.Heal(npcId ?? ""), r => r.Success);
 
+    public ActionReply<PickupResult> PickUpLoot() => world.PickUpLoot(Conn);
+
     // ── Chat and parties (P4) ─────────────────────────────────────────────────
 
     /// <summary>A chat line on <paramref name="channel"/> (<see cref="ChatChannels"/>);

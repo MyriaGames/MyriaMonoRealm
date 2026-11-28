@@ -62,7 +62,14 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
 - In a fight, party members standing in the monster's area share the kill even without hitting
   it, and group heals and buffs reach members nearby. Loot stays one roll per player.
 
-**Next, rest of P4:** ground loot online, the map's visited areas.
+**P4, slice 3 (ground loot, the map): done in code, not yet play-tested.**
+- Loot that doesn't fit a full inventory stays on the ground where the monster died, for the
+  player whose roll it was (`PickUpLoot`, within 3 units; snapshots carry the player's drops).
+  At most 20 drops per player; they're gone when the player leaves the world.
+- The faces a character has walked on are stored (`VisitedFaces`) and come back with
+  `EnterWorld`, so the world map stays explored between sessions.
+
+**Next:** play-testing P2 to P4 together; then trading (and with it a party loot master).
 
 ## Layout
 

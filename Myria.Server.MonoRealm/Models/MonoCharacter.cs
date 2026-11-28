@@ -34,6 +34,10 @@ public class MonoCharacter
     /// realm owns discovery (the client can't claim one), and respawn and fast travel use it.</summary>
     public string DiscoveredWaypoints { get; set; } = string.Empty;
 
+    /// <summary>Navmesh faces the character has explored, comma-separated (the world map reveals
+    /// their labels). Recorded by the realm as it walks.</summary>
+    public string VisitedFaces { get; set; } = string.Empty;
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime LastSaved { get; set; } = DateTime.UtcNow;
 

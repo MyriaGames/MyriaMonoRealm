@@ -63,7 +63,7 @@ public class CharacterStore(MonoRealmDbContext db)
     public async Task<WorldLoad?> LoadForWorldAsync(string user, string name) =>
         await db.Characters.AsNoTracking()
             .Where(c => c.UserId == user && c.Name == name)
-            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ, c.DiscoveredWaypoints))
+            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ, c.DiscoveredWaypoints, c.VisitedFaces))
             .FirstOrDefaultAsync();
 
     /// <summary>Saves a character from the world (serialized there, under the world's lock); false
@@ -79,6 +79,7 @@ public class CharacterStore(MonoRealmDbContext db)
         row.PosX      = save.X;
         row.PosZ      = save.Z;
         row.DiscoveredWaypoints = string.Join(",", save.Waypoints);
+        row.VisitedFaces        = string.Join(",", save.VisitedFaces);
         row.LastSaved = DateTime.UtcNow;
         await db.SaveChangesAsync();
         return true;
@@ -96,10 +97,15 @@ public class CharacterStore(MonoRealmDbContext db)
 }
 
 /// <summary>A stored character as the world loads it.</summary>
-public sealed record WorldLoad(string Name, string Json, float? X, float? Z, string DiscoveredWaypoints)
+public sealed record WorldLoad(string Name, string Json, float? X, float? Z, string DiscoveredWaypoints, string VisitedFaces)
 {
     /// <summary>The discovered waypoints' room ids (unparseable entries skipped).</summary>
-    public IEnumerable<int> Waypoints => DiscoveredWaypoints
+    public IEnumerable<int> Waypoints => Ids(DiscoveredWaypoints);
+
+    /// <summary>The navmesh faces it has explored (unparseable entries skipped).</summary>
+    public IEnumerable<int> Faces => Ids(VisitedFaces);
+
+    private static IEnumerable<int> Ids(string list) => list
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Select(s => int.TryParse(s, out int id) ? id : (int?)null)
         .OfType<int>();
@@ -107,7 +113,7 @@ public sealed record WorldLoad(string Name, string Json, float? X, float? Z, str
 
 /// <summary>A character as the world saves it.</summary>
 public sealed record WorldSave(string Name, string Race, string Class, int Level, string Json, float X, float Z,
-                               IReadOnlyCollection<int> Waypoints);
+                               IReadOnlyCollection<int> Waypoints, IReadOnlyCollection<int> VisitedFaces);
 
 internal static class MonoCharacterMapping
 {
