@@ -30,6 +30,9 @@ public sealed class RealmFactory : WebApplicationFactory<Program>
     /// <summary>Header the test middleware reads to pretend a request came from another machine.</summary>
     public const string RemoteIpHeader = "X-Test-Remote-Ip";
 
+    /// <summary>Set before the first request to turn the client version gate on.</summary>
+    public string? MinimumClientVersion { get; init; }
+
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"monorealm-test-{Guid.NewGuid():N}.db");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -42,6 +45,7 @@ public sealed class RealmFactory : WebApplicationFactory<Program>
         builder.UseSetting("Jwt:Audience", Audience);
         builder.UseSetting("Jwt:ExpirationHours", "24");
         builder.UseSetting("Admin:InternalSecret", AdminSecret);
+        if (MinimumClientVersion is { } min) builder.UseSetting("Clients:MinimumVersion", min);
         // TestServer has no peer address; the operator API wants a local one.
         builder.ConfigureServices(s => s.AddTransient<IStartupFilter, FakeRemoteIpStartupFilter>());
     }

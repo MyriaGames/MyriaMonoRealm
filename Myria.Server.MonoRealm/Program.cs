@@ -168,6 +168,12 @@ GameService.InitializeGame();
 QuestManager.LoadQuests();
 
 app.UseForwardedHeaders(forwarded);
+// Outdated Myria World clients are refused (see ClientVersionGate) - before auth and rate limiting,
+// so they get the readable "please update" answer rather than some later error.
+var versionMarker = Path.Combine(AppContext.BaseDirectory, ".installed_version");
+Myria.Server.MonoRealm.Services.ClientVersionGate.Use(app, Myria.Server.MonoRealm.Services.ClientVersionGate.Required(
+    app.Configuration["Clients:MinimumVersion"],
+    File.Exists(versionMarker) ? File.ReadAllText(versionMarker) : null));
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
