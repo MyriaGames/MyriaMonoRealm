@@ -9,6 +9,7 @@ using Myria.Mono.Lib.Navigation;
 using Myria.Mono.Lib.Net;
 using Myria.Mono.Lib.Simulation;
 using Myria.Mono.Lib.Spawning;
+using Myria.Mono.Lib.Trading;
 using Myria.Server.MonoRealm.Services;
 
 namespace Myria.Server.MonoRealm.World;
@@ -81,6 +82,12 @@ public sealed partial class WorldHost : BackgroundService
         public bool   CharacterChanged;
         /// <summary>When the last chat messages were sent (rate limit).</summary>
         public readonly Queue<DateTime> ChatTimes = new();
+        /// <summary>The player's shop (MP6), stored with its character; null: none.</summary>
+        public PlayerShop? Shop;
+        /// <summary>The own shop's state must go out to the owner.</summary>
+        public bool ShopChanged;
+        /// <summary>Whether buyers saw the shop, and whether as a remote one, at the last tick.</summary>
+        public (bool Open, bool Remote) ShopShown;
     }
 
     /// <summary>Who is in the world right now (the operator API's online list).</summary>
@@ -119,6 +126,8 @@ public sealed partial class WorldHost : BackgroundService
             var start = SpawnLocator.ResolveStart(_mesh, saved, character.CurrentRoomId, CanEnterRoom(character));
 
             var session = new Session(++_nextPlayerId, context.ConnectionId, user, stored.Name, context);
+            session.Shop = ShopRules.Deserialize(stored.Shop);
+            session.ShopChanged = session.Shop is not null;
             var player = _sim.AddPlayer(session.PlayerId, character, start, stored.Waypoints, stored.Faces);
             _sessions[session.PlayerId] = session;
             _byConnection[context.ConnectionId] = session;
@@ -139,6 +148,7 @@ public sealed partial class WorldHost : BackgroundService
             if (!_byConnection.Remove(connectionId, out var session)) return;
             exitNotices = LeavePartyOnExit(session);
             exitNotices.AddRange(LeaveTradeOnExit(session));
+            exitNotices.AddRange(LeaveShopOnExit(session));
             _sessions.Remove(session.PlayerId);
             save = SaveOf(session);
             user = session.User;
@@ -270,7 +280,7 @@ public sealed partial class WorldHost : BackgroundService
     /// <summary>One tick: advance the world, then send and save outside the lock.</summary>
     internal async Task StepAsync(float dt)
     {
-        var sends = new List<(string Connection, string Method, object Payload)>();
+        var sends = new List<(string Connection, string Method, object? Payload)>();
         var saves = new List<(string User, WorldSave Save)>();
 
         lock (_gate)
@@ -286,6 +296,8 @@ public sealed partial class WorldHost : BackgroundService
                 if (WorldMessages.ChangesCharacter(e)) s.CharacterChanged = true;
                 if (WorldMessages.WorthSaving(e)) s.NextSave = DateTime.MinValue;   // save this tick
             }
+
+            TickShops(sends);
 
             bool snapshotTick = _tick % SnapshotEvery == 0;
             var now = DateTime.UtcNow;
@@ -304,7 +316,8 @@ public sealed partial class WorldHost : BackgroundService
                 }
                 if (snapshotTick)
                     sends.Add((s.ConnectionId, WorldHubNames.Snapshot,
-                        WorldMessages.Snapshot(_sim, p, _tick, _clock.TimeOfDay, s.LastInputSeq) with { Party = PartyStateFor(p) }));
+                        WorldMessages.Snapshot(_sim, p, _tick, _clock.TimeOfDay, s.LastInputSeq)
+                            with { Party = PartyStateFor(p), Shops = ShopsNear(p) }));
                 if (now >= s.NextSave && SaveOf(s) is { } save)
                 {
                     saves.Add((s.User, save));
@@ -327,7 +340,8 @@ public sealed partial class WorldHost : BackgroundService
         if (_sim.GetPlayer(s.PlayerId) is not { } p) return null;
         var c = p.Character;
         return new WorldSave(s.Name, c.Race, c.Class, c.Level, CharacterJson.Serialize(c), p.Position.X, p.Position.Y,
-                             p.DiscoveredWaypoints.ToList(), p.VisitedFaces.ToList());
+                             p.DiscoveredWaypoints.ToList(), p.VisitedFaces.ToList(),
+                             s.Shop is { } shop ? ShopRules.Serialize(shop) : null);
     }
 
     private async Task SaveAsync(string user, WorldSave save)

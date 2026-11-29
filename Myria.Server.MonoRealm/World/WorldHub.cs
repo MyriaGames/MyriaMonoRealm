@@ -132,6 +132,19 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public Task ReadyTrade() => world.ReadyTradeAsync(Conn);
     public Task CancelTrade() => world.CancelTradeAsync(Conn);
 
+    // ── Player shops (MP6) ────────────────────────────────────────────────────
+
+    public Task OpenShop() => world.OpenShopAsync(Conn);
+    public Task CloseShop() => world.CloseShopAsync(Conn);
+    public Task DepositShopItem(ItemRef item, int quantity) => world.DepositShopItemAsync(Conn, Safe(item), quantity);
+    public Task WithdrawShopItem(int index, string itemId, int quantity) => world.WithdrawShopItemAsync(Conn, index, itemId ?? "", quantity);
+    /// <summary>Lists a stock line at <paramref name="price"/> bronze a unit; 0 takes it off sale.</summary>
+    public Task SetShopPrice(int index, string itemId, long price) => world.SetShopPriceAsync(Conn, index, itemId ?? "", price);
+    public Task BrowseShop(string ownerName) => world.BrowseShopAsync(Conn, ownerName ?? "");
+    public Task StopBrowsingShop() => world.StopBrowsingShopAsync(Conn);
+    public Task BuyFromShop(string ownerName, int index, string itemId, int quantity)
+        => world.BuyFromShopAsync(Conn, ownerName ?? "", index, itemId ?? "", quantity);
+
     // ── Chat and parties (P4) ─────────────────────────────────────────────────
 
     /// <summary>A chat line on <paramref name="channel"/> (<see cref="ChatChannels"/>);

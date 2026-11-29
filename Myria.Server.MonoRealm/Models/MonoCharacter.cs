@@ -38,6 +38,11 @@ public class MonoCharacter
     /// their labels). Recorded by the realm as it walks.</summary>
     public string VisitedFaces { get; set; } = string.Empty;
 
+    /// <summary>The character's player shop (MP6) as JSON (Mono.Lib <c>ShopRules.Serialize</c>: the
+    /// stall's place and its stock, items in Lib's format), or null. Kept in this row so moving stock
+    /// between bags and shop is one write.</summary>
+    public string? Shop { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime LastSaved { get; set; } = DateTime.UtcNow;
 

@@ -84,6 +84,17 @@ party's drops; with one only the loot master can. XP and quest credit stay with 
 Cleared when the loot master leaves the party. A member who leaves the party loses the claim to
 its drops; one who joins later has none.
 
+**Player shops (MP6): done in code, not yet play-tested.**
+- `OpenShop` puts a stall at the player's spot, in a city room only (one per character);
+  `DepositShopItem`, `WithdrawShopItem`, `SetShopPrice` (0: off sale), `CloseShop` (the whole
+  stock back into the bags, or nothing if it doesn't fit). The owner gets its shop as `MyShop`.
+- Buyers see stalls in their snapshots (`Shops`), `BrowseShop` within 6 units (`ShopView`, kept
+  up to date) and `BuyFromShop`. A shop is open while its owner is online and in its room, or
+  has a Merchant's Seal in its stock; then a sale pays a 2% fee.
+- Mono.Lib's `ShopRules` (the classic realm's rules; equipment moves as the piece, so upgrades
+  are kept). The shop is stored in the owner's character row (`Shop` column, JSON), so stocking
+  is one write; a sale saves buyer and seller at once.
+
 **Next:** play-testing.
 
 ## Layout

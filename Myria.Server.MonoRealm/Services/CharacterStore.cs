@@ -63,7 +63,7 @@ public class CharacterStore(MonoRealmDbContext db)
     public async Task<WorldLoad?> LoadForWorldAsync(string user, string name) =>
         await db.Characters.AsNoTracking()
             .Where(c => c.UserId == user && c.Name == name)
-            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ, c.DiscoveredWaypoints, c.VisitedFaces))
+            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ, c.DiscoveredWaypoints, c.VisitedFaces, c.Shop))
             .FirstOrDefaultAsync();
 
     /// <summary>Saves a character from the world (serialized there, under the world's lock); false
@@ -80,6 +80,7 @@ public class CharacterStore(MonoRealmDbContext db)
         row.PosZ      = save.Z;
         row.DiscoveredWaypoints = string.Join(",", save.Waypoints);
         row.VisitedFaces        = string.Join(",", save.VisitedFaces);
+        row.Shop                = save.Shop;
         row.LastSaved = DateTime.UtcNow;
         await db.SaveChangesAsync();
         return true;
@@ -97,7 +98,8 @@ public class CharacterStore(MonoRealmDbContext db)
 }
 
 /// <summary>A stored character as the world loads it.</summary>
-public sealed record WorldLoad(string Name, string Json, float? X, float? Z, string DiscoveredWaypoints, string VisitedFaces)
+public sealed record WorldLoad(string Name, string Json, float? X, float? Z, string DiscoveredWaypoints, string VisitedFaces,
+                               string? Shop = null)
 {
     /// <summary>The discovered waypoints' room ids (unparseable entries skipped).</summary>
     public IEnumerable<int> Waypoints => Ids(DiscoveredWaypoints);
@@ -111,9 +113,10 @@ public sealed record WorldLoad(string Name, string Json, float? X, float? Z, str
         .OfType<int>();
 }
 
-/// <summary>A character as the world saves it.</summary>
+/// <summary>A character as the world saves it, with its player shop (JSON, or null: none).</summary>
 public sealed record WorldSave(string Name, string Race, string Class, int Level, string Json, float X, float Z,
-                               IReadOnlyCollection<int> Waypoints, IReadOnlyCollection<int> VisitedFaces);
+                               IReadOnlyCollection<int> Waypoints, IReadOnlyCollection<int> VisitedFaces,
+                               string? Shop = null);
 
 internal static class MonoCharacterMapping
 {

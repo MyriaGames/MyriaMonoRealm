@@ -69,6 +69,8 @@ public class WorldTests : IAsyncLifetime
         connection.On<string>(WorldHubNames.PartyInvite, from => player.Invites.Enqueue(from));
         connection.On<string>(WorldHubNames.TradeInvite, from => player.TradeInvites.Enqueue(from));
         connection.On<TradeState?>(WorldHubNames.Trade, state => player.Trades.Enqueue(state));
+        connection.On<ShopState?>(WorldHubNames.MyShop, state => player.MyShops.Enqueue(state));
+        connection.On<ShopView?>(WorldHubNames.ShopView, view => player.ShopViews.Enqueue(view));
         await connection.StartAsync();
         _connections.Add(connection);
         return player;
@@ -84,6 +86,8 @@ public class WorldTests : IAsyncLifetime
         public ConcurrentQueue<string> Invites { get; } = new();
         public ConcurrentQueue<string> TradeInvites { get; } = new();
         public ConcurrentQueue<TradeState?> Trades { get; } = new();
+        public ConcurrentQueue<ShopState?> MyShops { get; } = new();
+        public ConcurrentQueue<ShopView?> ShopViews { get; } = new();
 
         /// <summary>The next trade window update that matches (null: the window closed).</summary>
         public async Task<TradeState?> NextTrade(Func<TradeState?, bool> match)
@@ -454,6 +458,87 @@ public class WorldTests : IAsyncLifetime
             world.Sim.Teleport(players[1].Id, players[0].Position + new System.Numerics.Vector2(1f, 0f));
         }
         return (alice, bob);
+    }
+
+    private static async Task<T> Next<T>(ConcurrentQueue<T> queue, Func<T, bool> match)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            while (queue.TryDequeue(out var x))
+                if (match(x)) return x;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException($"No matching {typeof(T).Name}.");
+    }
+
+    [Fact]
+    public async Task PlayerShop_OpensInACity_IsStocked_Browsed_AndBoughtFrom_AndBothAreSaved()
+    {
+        var (alice, bob) = await TwoInTheWorld();
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        System.Numerics.Vector2 stall;
+        lock (world.Gate)
+        {
+            var mesh = world.Sim.Mesh;
+            bool IsCity(int f) => ShopRules.CanOpenIn(mesh.Faces[f].RoomId is int r ? Myria.Lib.Core.Services.RoomService.GetRoomById(r) : null);
+            int wild = Enumerable.Range(0, mesh.Faces.Length).First(f => !IsCity(f));
+            int city = Enumerable.Range(0, mesh.Faces.Length).First(IsCity);
+            var players = world.Sim.Players.ToList();
+            world.Sim.Teleport(players[0].Id, Centroid(mesh, wild));
+            stall = Centroid(mesh, city);
+            world.Sim.Teleport(players[1].Id, stall + new System.Numerics.Vector2(1f, 0f));
+            var fangs = Myria.Lib.Core.Services.Builder.ItemFactory.CreateItem("beast_fang")!;
+            fangs.StackSize = 5;
+            players[0].Character.Inventory.AddItem(fangs, players[0].Character);
+            players[1].Character.Money.SetBalance(10_000);
+        }
+
+        await alice.Connection.InvokeAsync(WorldHubNames.OpenShop);
+        var refused = await NextChat(alice, l => l.Code == ChatCodes.ShopRefused);
+        Assert.Equal(ShopRules.NotACity, refused.Args![0]);
+
+        lock (world.Gate) world.Sim.Teleport(world.Sim.Players.First().Id, stall);
+        await alice.Connection.InvokeAsync(WorldHubNames.OpenShop);
+        Assert.True((await Next(alice.MyShops, s => s is not null))!.Open);
+        await alice.Connection.InvokeAsync(WorldHubNames.DepositShopItem, new ItemRef("beast_fang"), 5);
+        await Next(alice.MyShops, s => s is { Stock.Count: 1 });
+        await alice.Connection.InvokeAsync(WorldHubNames.SetShopPrice, 0, "beast_fang", 100L);
+        await Next(alice.MyShops, s => s is { Stock: [{ Price: 100 }] });
+
+        await bob.NextSnapshot(s => s.Shops?.Any(x => x.Owner == "Aria") == true);
+        await bob.Connection.InvokeAsync(WorldHubNames.BrowseShop, "aria");
+        var view = await Next(bob.ShopViews, v => v is not null);
+        Assert.Equal(new ShopLineState(0, "beast_fang", view!.Listings[0].Name, 5, 100), view.Listings.Single());
+
+        await bob.Connection.InvokeAsync(WorldHubNames.BuyFromShop, "Aria", 0, "beast_fang", 2);
+        Assert.Equal("200", (await NextChat(bob, l => l.Code == ChatCodes.ShopBought)).Args![2]);
+        Assert.Equal("Brom", (await NextChat(alice, l => l.Code == ChatCodes.ShopSold)).Args![0]);
+        await Next(bob.ShopViews, v => v is { Listings: [{ Quantity: 3 }] });
+
+        // Both characters are stored at once: the stock left Aria's row, the gold Brom's.
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (true)
+        {
+            using var scope = _realm.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<Data.MonoRealmDbContext>();
+            var aria = db.Characters.Single(c => c.Name == "Aria");
+            var brom = CharacterJson.Deserialize(db.Characters.Single(c => c.Name == "Brom").Data)!;
+            var shop = ShopRules.Deserialize(aria.Shop);
+            if (shop?.Stock.SingleOrDefault()?.Item.StackSize == 3 && brom.Money.Balance.BronzeTotal == 9_800)
+            {
+                Assert.Equal(200, CharacterJson.Deserialize(aria.Data)!.Money.Balance.BronzeTotal);
+                Assert.Equal(2, brom.Inventory.Items.Where(i => i.Id == "beast_fang").Sum(i => i.StackSize));
+                break;
+            }
+            Assert.True(DateTime.UtcNow < deadline, "The sale was not saved.");
+            await Task.Delay(50);
+        }
+
+        // Closing hands the stock back; Bob's window closes.
+        await alice.Connection.InvokeAsync(WorldHubNames.CloseShop);
+        await Next(alice.MyShops, s => s is null);
+        await Next(bob.ShopViews, v => v is null);
     }
 
     private static async Task<ChatLine> NextChat(Player p, Func<ChatLine, bool> match)
