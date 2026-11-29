@@ -513,6 +513,10 @@ public class WorldTests : IAsyncLifetime
         Assert.Equal("Aria", snap.Party!.Leader);
         Assert.Contains(snap.Party.Members, m => m.Name == "Brom" && m.Near && m.Hp > 0);
 
+        await alice.Connection.InvokeAsync(WorldHubNames.SetLootMaster, "brom");
+        Assert.Equal("Brom", (await NextChat(bob, l => l.Code == ChatCodes.LootMasterSet)).Args![0]);
+        await bob.NextSnapshot(s => s.Party is { LootMaster: "Brom" });
+
         await alice.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Party, "pull the boar", null);
         Assert.Equal("pull the boar", (await NextChat(bob, l => l.Channel == ChatChannels.Party)).Text);
 

@@ -76,7 +76,12 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
 - The swap runs under the world's lock with Mono.Lib's `TradeRules` (equipment moves as the piece
   itself, upgrades kept; coins 1:1; everything re-checked), and both characters are saved at once.
 
-**Next:** play-testing; the party loot master.
+**Loot master: done in code, not yet play-tested.** The party leader can name a loot master
+(`SetLootMaster`, null to clear; off by default). A member's loot roll then goes to the loot
+master, but only for kills the loot master fought in too and survived; XP and quest credit stay
+with each player. Cleared when the loot master leaves the party.
+
+**Next:** play-testing.
 
 ## Layout
 

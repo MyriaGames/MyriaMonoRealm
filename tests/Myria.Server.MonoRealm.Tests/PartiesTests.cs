@@ -94,6 +94,37 @@ public class PartiesTests
     }
 
     [Fact]
+    public void TheLeaderPicksALootMaster_AmongTheMembers_AndCanClearIt()
+    {
+        var parties = Pair();
+        Assert.Equal(ChatCodes.NotLeader, parties.SetLootMaster(2, 2, Name).Notices[0].Code);
+        Assert.Equal(ChatCodes.NotAMember, parties.SetLootMaster(1, 9, Name).Notices[0].Code);
+
+        var set = parties.SetLootMaster(1, 2, Name);
+        Assert.Equal(2, parties.Of(1)!.LootMaster);
+        Assert.All(set.Notices, n => Assert.Equal((ChatCodes.LootMasterSet, "P2"), (n.Code, n.Args[0])));
+        Assert.Equal([1, 2], set.Changed.Order());                  // the sim learns it for everyone
+
+        parties.SetLootMaster(1, null, Name);
+        Assert.Null(parties.Of(1)!.LootMaster);
+    }
+
+    [Fact]
+    public void TheLootMasterLeaving_GoesBackToOwnRolls()
+    {
+        var parties = Pair();
+        parties.Invite(1, 3, Name);
+        parties.Accept(3, Name, InWorld);
+        parties.SetLootMaster(1, 3, Name);
+
+        var left = parties.Leave(3, Name);
+        Assert.Null(parties.Of(1)!.LootMaster);
+        Assert.Contains(left.Notices, n => n.PlayerId == 2 && n.Code == ChatCodes.LootMasterOff);
+        Assert.Contains(1, left.Changed);
+        Assert.Contains(2, left.Changed);
+    }
+
+    [Fact]
     public void Kick_AndTransfer_AreForTheLeader()
     {
         var parties = Pair();

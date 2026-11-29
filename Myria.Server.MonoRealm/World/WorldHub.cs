@@ -144,6 +144,8 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public Task DeclinePartyInvite()                => world.DeclinePartyInviteAsync(Conn);
     public Task LeaveParty()                        => world.LeavePartyAsync(Conn);
     public Task KickFromParty(string characterName) => world.KickFromPartyAsync(Conn, characterName ?? "");
+    public Task SetLootMaster(string? targetName) => world.SetLootMasterAsync(Conn, targetName);
+
     public Task TransferPartyLeader(string characterName) => world.TransferPartyLeaderAsync(Conn, characterName ?? "");
 
     /// <summary>An item reference from the wire, with a null id made harmless.</summary>

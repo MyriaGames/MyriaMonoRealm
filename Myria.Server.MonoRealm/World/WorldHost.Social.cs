@@ -112,6 +112,14 @@ public sealed partial class WorldHost
         ByName(targetName) is { } t ? _parties.TransferLeader(s.PlayerId, t.PlayerId, NameOf)
                                     : Parties.Outcome.Tell(s.PlayerId, ChatCodes.NotAMember, targetName?.Trim() ?? ""));
 
+    /// <summary>The leader picks the loot master by name, or clears it (null or empty).</summary>
+    public Task SetLootMasterAsync(string connectionId, string? targetName) => PartyAsync(connectionId, (s, _) =>
+    {
+        if (string.IsNullOrWhiteSpace(targetName)) return _parties.SetLootMaster(s.PlayerId, null, NameOf);
+        return ByName(targetName) is { } t ? _parties.SetLootMaster(s.PlayerId, t.PlayerId, NameOf)
+                                           : Parties.Outcome.Tell(s.PlayerId, ChatCodes.NotAMember, targetName.Trim());
+    });
+
     private async Task PartyAsync(string connectionId, Func<Session, List<Send>, Parties.Outcome> change)
     {
         var sends = new List<Send>();
@@ -127,7 +135,12 @@ public sealed partial class WorldHost
     /// Under the lock.</summary>
     private void Apply(Parties.Outcome outcome, List<Send> sends, int? skip = null)
     {
-        foreach (int id in outcome.Changed) _sim.SetParty(id, _parties.Of(id)?.Id);
+        foreach (int id in outcome.Changed)
+        {
+            var party = _parties.Of(id);
+            _sim.SetParty(id, party?.Id);
+            _sim.SetLootMaster(id, party?.LootMaster);
+        }
         foreach (var n in outcome.Notices)
             if (n.PlayerId != skip && _sessions.TryGetValue(n.PlayerId, out var to))
                 sends.Add(Notice(to, n.Code, n.Args));
@@ -155,7 +168,7 @@ public sealed partial class WorldHost
             bool near = m == viewer || Vector2.Distance(m.Position, viewer.Position) <= WorldMessages.PlayerInterestRadius;
             members.Add(new PartyMemberState(c.Name, c.Class, c.Level, c.CurrentHealth, c.MaxHealth, m.IsDead, near));
         }
-        return new PartyState(NameOf(party.Leader), members);
+        return new PartyState(NameOf(party.Leader), members, party.LootMaster is int lm ? NameOf(lm) : null);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

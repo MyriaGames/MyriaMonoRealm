@@ -6,7 +6,7 @@ namespace Myria.Server.MonoRealm.World;
 /// The realm's parties (P4), by player id: up to <see cref="MaxSize"/> members, one leader,
 /// invitations that expire after <see cref="InviteLifetime"/>. The same rules as the classic
 /// realm's PartyService (invite, accept, decline, leave, kick, hand over the lead; a party of one
-/// is disbanded). Not thread-safe: <see cref="WorldHost"/> calls it under the world's lock.
+/// is disbanded), plus an optional loot master (MP5) the leader picks. Not thread-safe: <see cref="WorldHost"/> calls it under the world's lock.
 /// Every change answers with what to tell whom, as chat codes (<see cref="ChatCodes"/>).
 /// </summary>
 public sealed class Parties
@@ -19,13 +19,15 @@ public sealed class Parties
         public int Id { get; } = id;
         public int Leader { get; internal set; } = leader;
         public List<int> Members { get; } = [leader];
+        /// <summary>Who gets the members' loot rolls (when it fought too), or null: own rolls.</summary>
+        public int? LootMaster { get; internal set; }
     }
 
     /// <summary>A notice for one player: a chat code and its arguments.</summary>
     public readonly record struct Notice(int PlayerId, string Code, params string[] Args);
 
     /// <summary>What a change did: the notices to send, and the players whose party changed (the
-    /// host updates the sim's <c>PartyId</c> for them).</summary>
+    /// host updates the sim's <c>PartyId</c> and loot master for them).</summary>
     public sealed record Outcome(List<Notice> Notices, List<int> Changed)
     {
         public static Outcome Tell(int player, string code, params string[] args) => new([new(player, code, args)], []);
@@ -115,6 +117,22 @@ public sealed class Parties
         return new Outcome(party.Members.Select(m => new Notice(m, ChatCodes.NewLeader, nameOf(target))).ToList(), []);
     }
 
+    /// <summary>
+    /// The leader names the loot master (MP5), or with null goes back to everyone rolling their own
+    /// loot. The loot master must be a member; it gets the members' loot rolls of kills it fought in.
+    /// </summary>
+    public Outcome SetLootMaster(int leader, int? target, Func<int, string> nameOf)
+    {
+        if (Of(leader) is not { } party) return Outcome.Tell(leader, ChatCodes.NotInParty);
+        if (party.Leader != leader) return Outcome.Tell(leader, ChatCodes.NotLeader);
+        if (target is int t && !party.Members.Contains(t)) return Outcome.Tell(leader, ChatCodes.NotAMember, nameOf(t));
+        party.LootMaster = target;
+        var notices = party.Members.Select(m => target is int who
+            ? new Notice(m, ChatCodes.LootMasterSet, nameOf(who))
+            : new Notice(m, ChatCodes.LootMasterOff)).ToList();
+        return new Outcome(notices, party.Members.ToList());
+    }
+
     private Outcome Remove(Party party, int player, string code, Func<int, string> nameOf)
     {
         party.Members.Remove(player);
@@ -133,10 +151,20 @@ public sealed class Parties
             }
             party.Members.Clear();
         }
-        else if (party.Leader == player)
+        else
         {
-            party.Leader = party.Members[0];
-            notices.AddRange(party.Members.Select(m => new Notice(m, ChatCodes.NewLeader, nameOf(party.Leader))));
+            if (party.Leader == player)
+            {
+                party.Leader = party.Members[0];
+                notices.AddRange(party.Members.Select(m => new Notice(m, ChatCodes.NewLeader, nameOf(party.Leader))));
+            }
+            if (party.LootMaster == player)
+            {
+                // The loot master left: back to own rolls until the leader picks another.
+                party.LootMaster = null;
+                notices.AddRange(party.Members.Select(m => new Notice(m, ChatCodes.LootMasterOff)));
+                changed.AddRange(party.Members);
+            }
         }
         return new Outcome(notices, changed);
     }
