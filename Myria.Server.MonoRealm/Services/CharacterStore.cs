@@ -63,7 +63,7 @@ public class CharacterStore(MonoRealmDbContext db)
     public async Task<WorldLoad?> LoadForWorldAsync(string user, string name) =>
         await db.Characters.AsNoTracking()
             .Where(c => c.UserId == user && c.Name == name)
-            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ, c.DiscoveredWaypoints, c.VisitedFaces, c.Shop))
+            .Select(c => new WorldLoad(c.Name, c.Data, c.PosX, c.PosZ, c.DiscoveredWaypoints, c.VisitedFaces, c.Shop, c.Id))
             .FirstOrDefaultAsync();
 
     /// <summary>Saves a character from the world (serialized there, under the world's lock); false
@@ -91,6 +91,7 @@ public class CharacterStore(MonoRealmDbContext db)
     {
         var row = await db.Characters.SingleOrDefaultAsync(c => c.UserId == user && c.Name == name);
         if (row is null) return false;
+        await new GuildStore(db).HandOverLeadsAsync([row.Id]);   // its memberships go with it
         db.Characters.Remove(row);
         await db.SaveChangesAsync();
         return true;
@@ -99,7 +100,7 @@ public class CharacterStore(MonoRealmDbContext db)
 
 /// <summary>A stored character as the world loads it.</summary>
 public sealed record WorldLoad(string Name, string Json, float? X, float? Z, string DiscoveredWaypoints, string VisitedFaces,
-                               string? Shop = null)
+                               string? Shop = null, int Id = 0)
 {
     /// <summary>The discovered waypoints' room ids (unparseable entries skipped).</summary>
     public IEnumerable<int> Waypoints => Ids(DiscoveredWaypoints);

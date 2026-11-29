@@ -9,6 +9,9 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
     public DbSet<MonoCharacter> Characters => Set<MonoCharacter>();
     public DbSet<AccountBan> AccountBans => Set<AccountBan>();
     public DbSet<SessionRevocation> SessionRevocations => Set<SessionRevocation>();
+    public DbSet<MonoGuild> Guilds => Set<MonoGuild>();
+    public DbSet<MonoGuildMember> GuildMembers => Set<MonoGuildMember>();
+    public DbSet<MonoGuildInvite> GuildInvites => Set<MonoGuildInvite>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -32,6 +35,29 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
             e.Property(b => b.Username).HasMaxLength(50);
             e.HasIndex(b => b.Username).IsUnique();
             e.Property(b => b.Reason).HasMaxLength(500);
+        });
+
+        // Guilds (MP7): deleting a guild or a character takes its memberships and invites with it.
+        modelBuilder.Entity<MonoGuild>(e =>
+        {
+            e.Property(g => g.Name).HasMaxLength(30).UseCollation("NOCASE");
+            e.HasIndex(g => g.Name).IsUnique();
+            e.Property(g => g.Tag).HasMaxLength(5).UseCollation("NOCASE");
+            e.HasIndex(g => g.Tag).IsUnique();
+        });
+        modelBuilder.Entity<MonoGuildMember>(e =>
+        {
+            e.HasKey(m => m.CharacterId);
+            e.HasOne(m => m.Character).WithOne().HasForeignKey<MonoGuildMember>(m => m.CharacterId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(m => m.Guild).WithMany(g => g.Members).HasForeignKey(m => m.GuildId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(m => m.GuildId);
+        });
+        modelBuilder.Entity<MonoGuildInvite>(e =>
+        {
+            e.HasOne(i => i.Guild).WithMany(g => g.Invites).HasForeignKey(i => i.GuildId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(i => i.Invitee).WithMany().HasForeignKey(i => i.InviteeCharacterId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(i => new { i.GuildId, i.InviteeCharacterId }).IsUnique();
+            e.Property(i => i.InviterName).HasMaxLength(50);
         });
 
         modelBuilder.Entity<SessionRevocation>(e =>

@@ -88,6 +88,10 @@ public sealed partial class WorldHost : BackgroundService
         public bool ShopChanged;
         /// <summary>Whether buyers saw the shop, and whether as a remote one, at the last tick.</summary>
         public (bool Open, bool Remote) ShopShown;
+        /// <summary>The character's database id (guilds refer to it).</summary>
+        public int CharacterId;
+        /// <summary>The character's guild (MP7), kept in step with the database; null: none.</summary>
+        public GuildMembership? Guild;
     }
 
     /// <summary>Who is in the world right now (the operator API's online list).</summary>
@@ -110,13 +114,16 @@ public sealed partial class WorldHost : BackgroundService
         await using var scope = _scopes.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<CharacterStore>();
         var bans  = scope.ServiceProvider.GetRequiredService<BanService>();
+        var guilds = scope.ServiceProvider.GetRequiredService<GuildStore>();
 
         if (await bans.GetActiveCharacterBanAsync(user, characterName) is not null)
             return EnterWorldResult.Fail(EnterWorldErrors.Banned);
         if (await store.LoadForWorldAsync(user, characterName) is not { } stored
             || CharacterJson.Deserialize(stored.Json) is not { } character)
             return EnterWorldResult.Fail(EnterWorldErrors.NotFound);
+        var membership = await guilds.MembershipAsync(stored.Id);
 
+        EnterWorldResult entered;
         lock (_gate)
         {
             if (_sessions.Values.Any(s => s.User == user))
@@ -127,14 +134,18 @@ public sealed partial class WorldHost : BackgroundService
 
             var session = new Session(++_nextPlayerId, context.ConnectionId, user, stored.Name, context);
             session.Shop = ShopRules.Deserialize(stored.Shop);
+            session.CharacterId = stored.Id;
+            session.Guild = membership;
             session.ShopChanged = session.Shop is not null;
             var player = _sim.AddPlayer(session.PlayerId, character, start, stored.Waypoints, stored.Faces);
             _sessions[session.PlayerId] = session;
             _byConnection[context.ConnectionId] = session;
             _log.LogInformation("{User} entered the world as {Character}", user, stored.Name);
-            return new EnterWorldResult(true, null, CharacterJson.Serialize(character), start.X, start.Y, _clock.TimeOfDay,
-                                        player.VisitedFaces.Order().ToList());
+            entered = new EnterWorldResult(true, null, CharacterJson.Serialize(character), start.X, start.Y, _clock.TimeOfDay,
+                                           player.VisitedFaces.Order().ToList());
         }
+        await GuildPresenceAsync(stored.Id, membership?.GuildId, entering: true);
+        return entered;
     }
 
     /// <summary>Removes the connection's character from the world and saves it.</summary>
@@ -143,6 +154,7 @@ public sealed partial class WorldHost : BackgroundService
         WorldSave? save;
         string? user;
         List<Send> exitNotices;
+        (int CharacterId, int? GuildId) guild;
         lock (_gate)
         {
             if (!_byConnection.Remove(connectionId, out var session)) return;
@@ -152,11 +164,13 @@ public sealed partial class WorldHost : BackgroundService
             _sessions.Remove(session.PlayerId);
             save = SaveOf(session);
             user = session.User;
+            guild = (session.CharacterId, session.Guild?.GuildId);
             _sim.RemovePlayer(session.PlayerId);
             _log.LogInformation("{User} left the world ({Character})", session.User, session.Name);
         }
         await DispatchAsync(exitNotices);
         if (save is not null) await SaveAsync(user, save);
+        if (guild.GuildId is not null) await GuildPresenceAsync(guild.CharacterId, guild.GuildId, entering: false);
     }
 
     /// <summary>Throws the account's character out of the world (operator kick, account deletion or
@@ -315,9 +329,7 @@ public sealed partial class WorldHost : BackgroundService
                     s.CharacterChanged = false;
                 }
                 if (snapshotTick)
-                    sends.Add((s.ConnectionId, WorldHubNames.Snapshot,
-                        WorldMessages.Snapshot(_sim, p, _tick, _clock.TimeOfDay, s.LastInputSeq)
-                            with { Party = PartyStateFor(p), Shops = ShopsNear(p) }));
+                    sends.Add((s.ConnectionId, WorldHubNames.Snapshot, SnapshotFor(s, p)));
                 if (now >= s.NextSave && SaveOf(s) is { } save)
                 {
                     saves.Add((s.User, save));
@@ -332,6 +344,19 @@ public sealed partial class WorldHost : BackgroundService
             catch (Exception ex) { _log.LogDebug(ex, "Send {Method} failed", method); }
         }
         foreach (var (user, save) in saves) await SaveAsync(user, save);
+    }
+
+    /// <summary>The player's snapshot with what the realm adds to the sim's: party, shop stalls and
+    /// the others' guild tags. Under the lock.</summary>
+    private WorldSnapshot SnapshotFor(Session s, Myria.Mono.Lib.Simulation.SimPlayer p)
+    {
+        var snap = WorldMessages.Snapshot(_sim, p, _tick, _clock.TimeOfDay, s.LastInputSeq);
+        return snap with
+        {
+            Party   = PartyStateFor(p),
+            Shops   = ShopsNear(p),
+            Players = snap.Players.Select(o => GuildTagOf(o.Id) is { } tag ? o with { GuildTag = tag } : o).ToList(),
+        };
     }
 
     /// <summary>The session's character as it should be stored (serialized under the lock).</summary>

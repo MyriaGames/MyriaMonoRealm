@@ -120,6 +120,89 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.ToTable("Characters");
                 });
 
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuild", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<string>("Tag")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.HasIndex("Tag")
+                        .IsUnique();
+
+                    b.ToTable("Guilds");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildInvite", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("InviteeCharacterId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("InviterName")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InviteeCharacterId");
+
+                    b.HasIndex("GuildId", "InviteeCharacterId")
+                        .IsUnique();
+
+                    b.ToTable("GuildInvites");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildMember", b =>
+                {
+                    b.Property<int>("CharacterId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("JoinedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Rank")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("CharacterId");
+
+                    b.HasIndex("GuildId");
+
+                    b.ToTable("GuildMembers");
+                });
+
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.SessionRevocation", b =>
                 {
                     b.Property<string>("Username")
@@ -133,6 +216,51 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.HasKey("Username");
 
                     b.ToTable("SessionRevocations");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildInvite", b =>
+                {
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoGuild", "Guild")
+                        .WithMany("Invites")
+                        .HasForeignKey("GuildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoCharacter", "Invitee")
+                        .WithMany()
+                        .HasForeignKey("InviteeCharacterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Guild");
+
+                    b.Navigation("Invitee");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildMember", b =>
+                {
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoCharacter", "Character")
+                        .WithOne()
+                        .HasForeignKey("Myria.Server.MonoRealm.Models.MonoGuildMember", "CharacterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoGuild", "Guild")
+                        .WithMany("Members")
+                        .HasForeignKey("GuildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Character");
+
+                    b.Navigation("Guild");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuild", b =>
+                {
+                    b.Navigation("Invites");
+
+                    b.Navigation("Members");
                 });
 #pragma warning restore 612, 618
         }

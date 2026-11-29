@@ -71,6 +71,7 @@ public class WorldTests : IAsyncLifetime
         connection.On<TradeState?>(WorldHubNames.Trade, state => player.Trades.Enqueue(state));
         connection.On<ShopState?>(WorldHubNames.MyShop, state => player.MyShops.Enqueue(state));
         connection.On<ShopView?>(WorldHubNames.ShopView, view => player.ShopViews.Enqueue(view));
+        connection.On<GuildInfo>(WorldHubNames.Guild, info => player.Guilds.Enqueue(info));
         await connection.StartAsync();
         _connections.Add(connection);
         return player;
@@ -88,6 +89,7 @@ public class WorldTests : IAsyncLifetime
         public ConcurrentQueue<TradeState?> Trades { get; } = new();
         public ConcurrentQueue<ShopState?> MyShops { get; } = new();
         public ConcurrentQueue<ShopView?> ShopViews { get; } = new();
+        public ConcurrentQueue<GuildInfo> Guilds { get; } = new();
 
         /// <summary>The next trade window update that matches (null: the window closed).</summary>
         public async Task<TradeState?> NextTrade(Func<TradeState?, bool> match)
@@ -539,6 +541,42 @@ public class WorldTests : IAsyncLifetime
         await alice.Connection.InvokeAsync(WorldHubNames.CloseShop);
         await Next(alice.MyShops, s => s is null);
         await Next(bob.ShopViews, v => v is null);
+    }
+
+    [Fact]
+    public async Task Guild_FoundInviteJoin_GuildChat_TagsInSnapshots_AndRanks()
+    {
+        var (alice, bob) = await TwoInTheWorld();
+        await Next(alice.Guilds, i => i.Guild is null);                     // sent on entering
+
+        await alice.Connection.InvokeAsync(WorldHubNames.CreateGuild, "irw", "Iron Wolves");
+        Assert.Equal(["Iron Wolves", "IRW"], (await NextChat(alice, l => l.Code == ChatCodes.GuildCreated)).Args);
+        await Next(alice.Guilds, i => i.Guild is { Tag: "IRW", MyRank: GuildRank.Leader });
+
+        await bob.Connection.InvokeAsync(WorldHubNames.CreateGuild, "IRW", "Stone Bears");
+        Assert.Equal(GuildReasons.TagTaken, (await NextChat(bob, l => l.Code == ChatCodes.GuildRefused)).Args![0]);
+
+        await alice.Connection.InvokeAsync(WorldHubNames.InviteToGuild, "brom");
+        var invited = await Next(bob.Guilds, i => i.Invites.Count == 1);
+        Assert.Equal(("Iron Wolves", "IRW", "Aria"), (invited.Invites[0].GuildName, invited.Invites[0].Tag, invited.Invites[0].Inviter));
+        await bob.Connection.InvokeAsync(WorldHubNames.AcceptGuildInvite, invited.Invites[0].Id);
+        Assert.Equal("Brom", (await NextChat(alice, l => l.Code == ChatCodes.GuildJoined)).Args![0]);
+        var roster = await Next(alice.Guilds, i => i.Guild?.Members.Count == 2);
+        Assert.All(roster.Guild!.Members, m => Assert.True(m.Online));
+
+        await bob.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Guild, "for the wolves", null);
+        var said = await NextChat(alice, l => l.Channel == ChatChannels.Guild);
+        Assert.Equal(("Brom", "for the wolves"), (said.From, said.Text));
+        await alice.NextSnapshot(s => s.Players.Any(p => p.Name == "Brom" && p.GuildTag == "IRW"));
+
+        await alice.Connection.InvokeAsync(WorldHubNames.PromoteInGuild, "Brom");
+        var promoted = await NextChat(bob, l => l.Code == ChatCodes.GuildRankChanged);
+        Assert.Equal(["Brom", nameof(GuildRank.Elite)], promoted.Args);
+        await alice.Connection.InvokeAsync(WorldHubNames.KickFromGuild, "Brom");
+        Assert.Equal("Iron Wolves", (await NextChat(bob, l => l.Code == ChatCodes.GuildYouWereKicked)).Args![0]);
+        await Next(bob.Guilds, i => i.Guild is null);
+        await bob.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Guild, "hello?", null);
+        await NextChat(bob, l => l.Code == ChatCodes.NotInGuild);
     }
 
     private static async Task<ChatLine> NextChat(Player p, Func<ChatLine, bool> match)

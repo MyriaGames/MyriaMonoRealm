@@ -95,6 +95,18 @@ its drops; one who joins later has none.
   are kept). The shop is stored in the owner's character row (`Shop` column, JSON), so stocking
   is one write; a sale saves buyer and seller at once.
 
+**Guilds (MP7), slice 1: done in code, not yet play-tested.**
+- `CreateGuild` (tag 1-5 letters or digits, name 3-30; both unique), `InviteToGuild` (officers;
+  the invite waits 7 days, also for an offline character), `AcceptGuildInvite`/`DeclineGuildInvite`,
+  `LeaveGuild`, `KickFromGuild`, `PromoteInGuild`, `DemoteInGuild`, `TransferGuildLeader`,
+  `DisbandGuild`: the classic realm's rules (`Services/GuildStore`), at most 50 members.
+- Stored in the realm's database (`Guilds`, `GuildMembers`, `GuildInvites`; migration `Guilds`);
+  each world session keeps its membership for the guild chat channel and the tag other players
+  see in snapshots. Members online get `Guild` (`GuildInfo`: roster and invites) after every
+  change and when a member comes or goes. Deleting a guild leader's character hands the guild to
+  the highest-ranked member, or ends it.
+- Later: rookies, applications, settings, treasury, item deposit, guild houses.
+
 **Next:** play-testing.
 
 ## Layout

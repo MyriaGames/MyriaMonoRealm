@@ -60,6 +60,12 @@ public sealed partial class WorldHost
                     if (_sessions.TryGetValue(member, out var ms)) sends.Add(new(ms.ConnectionId, WorldHubNames.Chat, line));
                 break;
 
+            case ChatChannels.Guild:
+                if (s.Guild is not { } guild) { sends.Add(Notice(s, ChatCodes.NotInGuild)); break; }
+                foreach (var other in _sessions.Values)
+                    if (other.Guild?.GuildId == guild.GuildId) sends.Add(new(other.ConnectionId, WorldHubNames.Chat, line));
+                break;
+
             case ChatChannels.Whisper:
                 var to = ByName(target);
                 if (to is null) { sends.Add(Notice(s, ChatCodes.NotOnline, target?.Trim() ?? "")); break; }

@@ -132,6 +132,19 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public Task ReadyTrade() => world.ReadyTradeAsync(Conn);
     public Task CancelTrade() => world.CancelTradeAsync(Conn);
 
+    // ── Guilds (MP7) ──────────────────────────────────────────────────────────
+
+    public Task CreateGuild(string tag, string name) => world.CreateGuildAsync(Conn, tag ?? "", name ?? "");
+    public Task InviteToGuild(string characterName) => world.InviteToGuildAsync(Conn, characterName ?? "");
+    public Task AcceptGuildInvite(int inviteId) => world.AcceptGuildInviteAsync(Conn, inviteId);
+    public Task DeclineGuildInvite(int inviteId) => world.DeclineGuildInviteAsync(Conn, inviteId);
+    public Task LeaveGuild() => world.LeaveGuildAsync(Conn);
+    public Task KickFromGuild(string characterName) => world.KickFromGuildAsync(Conn, characterName ?? "");
+    public Task PromoteInGuild(string characterName) => world.PromoteInGuildAsync(Conn, characterName ?? "");
+    public Task DemoteInGuild(string characterName) => world.DemoteInGuildAsync(Conn, characterName ?? "");
+    public Task TransferGuildLeader(string characterName) => world.TransferGuildLeaderAsync(Conn, characterName ?? "");
+    public Task DisbandGuild() => world.DisbandGuildAsync(Conn);
+
     // ── Player shops (MP6) ────────────────────────────────────────────────────
 
     public Task OpenShop() => world.OpenShopAsync(Conn);

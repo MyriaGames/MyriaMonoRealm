@@ -72,6 +72,7 @@ public class AdminController(MonoRealmDbContext db, IConfiguration config, BanSe
         var rows = await db.Characters.Where(c => c.UserId == username).ToListAsync();
         if (rows.Count > 0)
         {
+            await new GuildStore(db).HandOverLeadsAsync(rows.Select(r => r.Id).ToList());
             db.Characters.RemoveRange(rows);
             await db.SaveChangesAsync();
         }

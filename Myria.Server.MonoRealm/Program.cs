@@ -59,6 +59,7 @@ builder.Services.AddDbContext<MonoRealmDbContext>(opt => opt.UseSqlite(sqlite.Co
 
 builder.Services.AddScoped<BanService>();
 builder.Services.AddScoped<CharacterStore>();
+builder.Services.AddScoped<GuildStore>();
 builder.Services.AddSingleton<SessionRevocationService>();
 
 // The world (P2): one authoritative simulation, ticked by a hosted service; players connect to it
