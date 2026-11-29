@@ -10,9 +10,14 @@ public class MonoGuild
     /// <summary>1–5 letters or digits, upper case; shown before members' names.</summary>
     public string Tag { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Whether players may apply (the classic ApplicationMode: false is invite only).</summary>
+    public bool ApplicationsOpen { get; set; } = true;
+    /// <summary>Bronze in the guild's treasury (rookies' purchase commissions so far).</summary>
+    public long Treasury { get; set; }
 
     public List<MonoGuildMember> Members { get; set; } = new();
     public List<MonoGuildInvite> Invites { get; set; } = new();
+    public List<MonoGuildApplication> Applications { get; set; } = new();
 }
 
 /// <summary>A character's membership; one guild per character (the key is the character).</summary>
@@ -36,4 +41,18 @@ public class MonoGuildInvite
     public MonoCharacter Invitee { get; set; } = null!;
     public string InviterName { get; set; } = string.Empty;
     public DateTime ExpiresAt { get; set; }
+    /// <summary>Joins as a rookie rather than a member.</summary>
+    public bool AsRookie { get; set; }
+}
+
+/// <summary>A character asking to join a guild, waiting for an officer.</summary>
+public class MonoGuildApplication
+{
+    public int Id { get; set; }
+    public int GuildId { get; set; }
+    public MonoGuild Guild { get; set; } = null!;
+    public int ApplicantCharacterId { get; set; }
+    public MonoCharacter Applicant { get; set; } = null!;
+    public string? Message { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

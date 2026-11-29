@@ -133,6 +133,78 @@ public class GuildStoreTests : IAsyncLifetime
         Assert.Empty(scope.ServiceProvider.GetRequiredService<MonoRealmDbContext>().Guilds);
     }
 
+    private async Task SetLevel(string name, int level)
+    {
+        using var scope = _realm.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MonoRealmDbContext>();
+        db.Characters.Single(c => c.Name == name).Level = level;
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Rookies_AreInvitedByElites_BelowLevel20_PromotedByOfficers_AndLetGoByElites()
+    {
+        await Guild();
+        await Refused(GuildReasons.InsufficientRank, g => g.InviteAsync(_ids["Olaf"], "Olaf", "Nils", asRookie: true));
+        await Ok(g => g.PromoteAsync(_ids["Lea"], "Olaf"));               // Olaf: Elite
+        await SetLevel("Nils", 20);
+        await Refused(GuildReasons.TooHighForRookie, g => g.InviteAsync(_ids["Olaf"], "Olaf", "Nils", asRookie: true));
+        await SetLevel("Nils", 19);
+        await Ok(g => g.InviteAsync(_ids["Olaf"], "Olaf", "Nils", asRookie: true));
+
+        var invite = (await With(g => g.InfoAsync(_ids["Nils"], _ => false))).Invites.Single();
+        Assert.True(invite.AsRookie);
+        await Ok(g => g.AcceptAsync(_ids["Nils"], invite.Id));
+        Assert.Equal(GuildRank.Rookie, await RankOf("Nils"));
+
+        await Refused(GuildReasons.CantDemote, g => g.DemoteAsync(_ids["Lea"], "Mia"));   // members never become rookies
+        await Refused(GuildReasons.CantPromote, g => g.TransferLeadAsync(_ids["Lea"], "Nils"));
+        await Refused(GuildReasons.InsufficientRank, g => g.KickAsync(_ids["Olaf"], "Mia")); // an elite can't remove members
+        await Ok(g => g.PromoteAsync(_ids["Lea"], "Nils"));               // Rookie → Member
+        Assert.Equal(GuildRank.Member, await RankOf("Nils"));
+    }
+
+    [Fact]
+    public async Task ARookiesPurchases_PayACommission_IntoTheTreasury()
+    {
+        await Guild();
+        await SetLevel("Nils", 5);
+        await Ok(g => g.InviteAsync(_ids["Lea"], "Lea", "Nils", asRookie: true));
+        var invite = (await With(g => g.InfoAsync(_ids["Nils"], _ => false))).Invites.Single();
+        await Ok(g => g.AcceptAsync(_ids["Nils"], invite.Id));
+
+        Assert.Equal(30, await With(g => g.AddCommissionAsync(_ids["Nils"], 1_000)));
+        Assert.Equal(0, await With(g => g.AddCommissionAsync(_ids["Mia"], 1_000)));   // members pay none
+        Assert.Equal(30, (await With(g => g.InfoAsync(_ids["Lea"], _ => false))).Guild!.Treasury);
+    }
+
+    [Fact]
+    public async Task Applications_AreForOpenGuilds_AndOfficersAnswerThem()
+    {
+        await Ok(g => g.CreateAsync(_ids["Lea"], "IRW", "Iron Wolves"));
+        await Refused(GuildReasons.NotInGuild, g => g.SetApplicationsOpenAsync(_ids["Olaf"], false));
+        await Ok(g => g.SetApplicationsOpenAsync(_ids["Lea"], false));
+        await Refused(GuildReasons.NotAccepting, g => g.ApplyAsync(_ids["Olaf"], "irw", null));
+        await Ok(g => g.SetApplicationsOpenAsync(_ids["Lea"], true));
+        await Refused(GuildReasons.NoSuchGuild, g => g.ApplyAsync(_ids["Olaf"], "NOPE", null));
+
+        await Ok(g => g.ApplyAsync(_ids["Olaf"], "irw", "  strong arm, good company "));
+        await Refused(GuildReasons.AlreadyApplied, g => g.ApplyAsync(_ids["Olaf"], "Iron Wolves", null));
+        await Ok(g => g.ApplyAsync(_ids["Mia"], "IRW", null));
+
+        var apps = (await With(g => g.InfoAsync(_ids["Lea"], _ => false))).Guild!.Applications!;
+        Assert.Equal([("Olaf", "strong arm, good company"), ("Mia", (string?)null)], apps.Select(a => (a.Name, a.Message)));
+        var approved = await With(g => g.ApproveAsync(_ids["Lea"], apps[0].Id));
+        Assert.Equal("Olaf", approved.TargetName);
+        Assert.Equal(GuildRank.Member, await RankOf("Olaf"));
+        Assert.Null((await With(g => g.InfoAsync(_ids["Olaf"], _ => false))).Guild!.Applications);   // members don't see them
+        await Refused(GuildReasons.InsufficientRank, g => g.SetApplicationsOpenAsync(_ids["Olaf"], false));   // wards and up
+
+        await Ok(g => g.RejectAsync(_ids["Lea"], apps[1].Id));
+        Assert.Null(await RankOf("Mia"));
+        Assert.Empty((await With(g => g.InfoAsync(_ids["Lea"], _ => false))).Guild!.Applications!);
+    }
+
     [Fact]
     public async Task DeletingTheLeader_PassesTheGuildOn()
     {

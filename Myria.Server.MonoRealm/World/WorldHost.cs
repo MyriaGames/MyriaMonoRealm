@@ -135,11 +135,11 @@ public sealed partial class WorldHost : BackgroundService
             var session = new Session(++_nextPlayerId, context.ConnectionId, user, stored.Name, context);
             session.Shop = ShopRules.Deserialize(stored.Shop);
             session.CharacterId = stored.Id;
-            session.Guild = membership;
             session.ShopChanged = session.Shop is not null;
             var player = _sim.AddPlayer(session.PlayerId, character, start, stored.Waypoints, stored.Faces);
             _sessions[session.PlayerId] = session;
             _byConnection[context.ConnectionId] = session;
+            SetGuild(session, membership);
             _log.LogInformation("{User} entered the world as {Character}", user, stored.Name);
             entered = new EnterWorldResult(true, null, CharacterJson.Serialize(character), start.X, start.Y, _clock.TimeOfDay,
                                            player.VisitedFaces.Order().ToList());
@@ -226,17 +226,22 @@ public sealed partial class WorldHost : BackgroundService
     /// here" is <see cref="NpcReach"/>, combat is a monster after the player. On success the reply
     /// carries the changed character, and a save follows within <see cref="ActionSaveDelay"/>.
     /// </summary>
-    public ActionReply<T> Act<T>(string connectionId, T notInWorld, Func<CharacterActions, T> action, Func<T, bool> succeeded)
+    /// <param name="rookie">What a success earned or cost, for a guild rookie's job XP bonus and
+    /// its guild's commission (job id, job XP, bronze spent).</param>
+    public ActionReply<T> Act<T>(string connectionId, T notInWorld, Func<CharacterActions, T> action, Func<T, bool> succeeded,
+                                 Func<T, (string? JobId, long JobXp, long Spent)>? rookie = null)
         => ActOn(connectionId, notInWorld, p => action(new CharacterActions(p.Character,
                 currentRoomId: () => _sim.RoomOf(p.Id),
                 isNpcHere:     npcId => _npcReach.IsNear(npcId, p.Position),
-                isInCombat:    () => _sim.IsInCombat(p.Id))), succeeded);
+                isInCombat:    () => _sim.IsInCombat(p.Id))), succeeded,
+                rookie is null ? null : (s, p, r) => { var (job, xp, spent) = rookie(r); RookieGains(s, p, job, xp, spent); });
 
     /// <summary>Picks up the player's loot within reach (P4; the sim's rule, offline's too).</summary>
     public ActionReply<PickupResult> PickUpLoot(string connectionId)
         => ActOn(connectionId, PickupResult.Nothing, p => _sim.PickUpLoot(p.Id), r => r.PickedUp.Count > 0);
 
-    private ActionReply<T> ActOn<T>(string connectionId, T notInWorld, Func<SimPlayer, T> action, Func<T, bool> succeeded)
+    private ActionReply<T> ActOn<T>(string connectionId, T notInWorld, Func<SimPlayer, T> action, Func<T, bool> succeeded,
+                                    Action<Session, SimPlayer, T>? after = null)
     {
         lock (_gate)
         {
@@ -245,6 +250,7 @@ public sealed partial class WorldHost : BackgroundService
 
             var result = action(p);
             if (!succeeded(result)) return new ActionReply<T>(result, null);
+            after?.Invoke(s, p, result);
 
             var soon = DateTime.UtcNow + ActionSaveDelay;
             if (s.NextSave > soon) s.NextSave = soon;

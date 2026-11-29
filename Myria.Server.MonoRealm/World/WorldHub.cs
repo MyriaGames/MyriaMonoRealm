@@ -80,19 +80,23 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     private string Conn => Context.ConnectionId;
 
     public ActionReply<GatherActionResult> Gather(int roomId)
-        => world.Act(Conn, new GatherActionResult(false, NotInWorld, null, 0, 0, null), r => r.Gather(roomId), r => r.Success);
+        => world.Act(Conn, new GatherActionResult(false, NotInWorld, null, 0, 0, null), r => r.Gather(roomId), r => r.Success,
+                     r => (r.JobId, r.SkillXpGained, 0));
 
     public ActionReply<CraftActionResult> Craft(string npcId, string recipeOutputId, int quantity)
         => world.Act(Conn, new CraftActionResult(false, NotInWorld, null, 0, 0, null),
-                     r => r.Craft(npcId ?? "", recipeOutputId ?? "", quantity), r => r.Success);
+                     r => r.Craft(npcId ?? "", recipeOutputId ?? "", quantity), r => r.Success,
+                     r => (r.JobId, r.SkillXpGained, 0));
 
     public ActionReply<UpgradeActionResult> Upgrade(string npcId, ItemRef item)
         => world.Act(Conn, new UpgradeActionResult(false, NotInWorld, null, 0, 0, null),
-                     r => r.Upgrade(npcId ?? "", Safe(item)), r => r.Success);
+                     r => r.Upgrade(npcId ?? "", Safe(item)), r => r.Success,
+                     r => (r.JobId, r.SkillXpGained, 0));
 
     public ActionReply<NpcShopBuyResult> Buy(string npcId, string itemId, int quantity)
         => world.Act(Conn, new NpcShopBuyResult(false, NotInWorld, 0, 0),
-                     r => r.Buy(npcId ?? "", itemId ?? "", quantity), r => r.Success);
+                     r => r.Buy(npcId ?? "", itemId ?? "", quantity), r => r.Success,
+                     r => (null, 0, r.TotalCost));
 
     public ActionReply<NpcSellResult> Sell(string npcId, ItemRef item, int quantity)
         => world.Act(Conn, new NpcSellResult(false, NotInWorld, 0, 0),
@@ -144,6 +148,11 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public Task DemoteInGuild(string characterName) => world.DemoteInGuildAsync(Conn, characterName ?? "");
     public Task TransferGuildLeader(string characterName) => world.TransferGuildLeaderAsync(Conn, characterName ?? "");
     public Task DisbandGuild() => world.DisbandGuildAsync(Conn);
+    public Task InviteRookieToGuild(string characterName) => world.InviteRookieToGuildAsync(Conn, characterName ?? "");
+    public Task ApplyToGuild(string tagOrName, string? message) => world.ApplyToGuildAsync(Conn, tagOrName ?? "", message);
+    public Task ApproveGuildApplication(int applicationId) => world.ApproveGuildApplicationAsync(Conn, applicationId);
+    public Task RejectGuildApplication(int applicationId) => world.RejectGuildApplicationAsync(Conn, applicationId);
+    public Task SetGuildApplications(bool open) => world.SetGuildApplicationsAsync(Conn, open);
 
     // ── Player shops (MP6) ────────────────────────────────────────────────────
 

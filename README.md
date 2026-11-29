@@ -105,7 +105,12 @@ its drops; one who joins later has none.
   see in snapshots. Members online get `Guild` (`GuildInfo`: roster and invites) after every
   change and when a member comes or goes. Deleting a guild leader's character hands the guild to
   the highest-ranked member, or ends it.
-- Later: rookies, applications, settings, treasury, item deposit, guild houses.
+- Slice 2: rookies (`InviteRookieToGuild`: elites and up, the invitee below level 20, at most
+  50; they get 7% extra kill and job XP, and 3% of their NPC purchases goes to the guild's
+  `Treasury`; officers promote them to member), applications (`ApplyToGuild` by tag or name with
+  an optional message, `ApproveGuildApplication`/`RejectGuildApplication` by officers,
+  `SetGuildApplications` by wards and up; migration `GuildApplications`).
+- Later: guild houses and bases.
 
 **Next:** play-testing.
 

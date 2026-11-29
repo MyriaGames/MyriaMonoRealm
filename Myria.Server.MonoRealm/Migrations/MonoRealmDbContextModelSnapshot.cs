@@ -126,6 +126,9 @@ namespace Myria.Server.MonoRealm.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("ApplicationsOpen")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -141,6 +144,9 @@ namespace Myria.Server.MonoRealm.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<long>("Treasury")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Name")
@@ -152,10 +158,42 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.ToTable("Guilds");
                 });
 
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildApplication", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ApplicantCharacterId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApplicantCharacterId");
+
+                    b.HasIndex("GuildId", "ApplicantCharacterId")
+                        .IsUnique();
+
+                    b.ToTable("GuildApplications");
+                });
+
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildInvite", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AsRookie")
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime>("ExpiresAt")
@@ -218,6 +256,25 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.ToTable("SessionRevocations");
                 });
 
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildApplication", b =>
+                {
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoCharacter", "Applicant")
+                        .WithMany()
+                        .HasForeignKey("ApplicantCharacterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoGuild", "Guild")
+                        .WithMany("Applications")
+                        .HasForeignKey("GuildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Applicant");
+
+                    b.Navigation("Guild");
+                });
+
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildInvite", b =>
                 {
                     b.HasOne("Myria.Server.MonoRealm.Models.MonoGuild", "Guild")
@@ -258,6 +315,8 @@ namespace Myria.Server.MonoRealm.Migrations
 
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuild", b =>
                 {
+                    b.Navigation("Applications");
+
                     b.Navigation("Invites");
 
                     b.Navigation("Members");

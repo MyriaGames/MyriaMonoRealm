@@ -1,4 +1,6 @@
+using Myria.Lib.Core.Services.Manager;
 using Myria.Mono.Lib.Net;
+using Myria.Mono.Lib.Simulation;
 using Myria.Server.MonoRealm.Services;
 
 namespace Myria.Server.MonoRealm.World;
@@ -49,6 +51,54 @@ public sealed partial class WorldHost
     public Task TransferGuildLeaderAsync(string connectionId, string name)
         => GuildOp(connectionId, (g, s) => g.TransferLeadAsync(s.CharacterId, name),
             (s, r, sends) => ToGuild(r.GuildId, sends, ChatCodes.GuildNewLeader, r.TargetName!));
+
+    public Task InviteRookieToGuildAsync(string connectionId, string name)
+        => GuildOp(connectionId, (g, s) => g.InviteAsync(s.CharacterId, s.Name, name, asRookie: true),
+            (s, r, sends) => sends.Add(Notice(s, ChatCodes.GuildInviteSent, r.TargetName!)));
+
+    public Task ApplyToGuildAsync(string connectionId, string tagOrName, string? message)
+        => GuildOp(connectionId, (g, s) => g.ApplyAsync(s.CharacterId, tagOrName, message), (s, r, sends) =>
+        {
+            sends.Add(Notice(s, ChatCodes.GuildApplied, r.GuildName));
+            foreach (var other in _sessions.Values)
+                if (other.Guild is { Rank: >= GuildRank.Officer } g && g.GuildId == r.GuildId)
+                    sends.Add(Notice(other, ChatCodes.GuildApplication, s.Name));
+        });
+
+    public Task ApproveGuildApplicationAsync(string connectionId, int applicationId)
+        => GuildOp(connectionId, (g, s) => g.ApproveAsync(s.CharacterId, applicationId),
+            (s, r, sends) => ToGuild(r.GuildId, sends, ChatCodes.GuildJoined, r.TargetName!, also: OnlineCharacter(r.TargetId)));
+
+    public Task RejectGuildApplicationAsync(string connectionId, int applicationId)
+        => GuildOp(connectionId, (g, s) => g.RejectAsync(s.CharacterId, applicationId), (s, r, sends) =>
+        {
+            if (OnlineCharacter(r.TargetId) is { } applicant) sends.Add(Notice(applicant, ChatCodes.GuildApplicationRejected, r.GuildName));
+        });
+
+    public Task SetGuildApplicationsAsync(string connectionId, bool open)
+        => GuildOp(connectionId, (g, s) => g.SetApplicationsOpenAsync(s.CharacterId, open),
+            (s, r, sends) => ToGuild(r.GuildId, sends, ChatCodes.GuildApplications, open ? "open" : "closed"));
+
+    /// <summary>A rookie's gathering, crafting, upgrading or NPC purchase (slice 2): the job XP
+    /// bonus right away, and the commission on what it spent goes to the guild's treasury. Under the
+    /// lock; the treasury is written afterwards.</summary>
+    private void RookieGains(Session s, SimPlayer p, string? jobId, long jobXp, long spent)
+    {
+        if (s.Guild?.Rank != GuildRank.Rookie) return;
+        long bonus = (long)(jobXp * GuildStore.RookieXpBonus);
+        if (!string.IsNullOrEmpty(jobId) && bonus > 0) JobManager.GrantSkillXp(p.Character, jobId, bonus);
+        if (spent <= 0) return;
+        int characterId = s.CharacterId;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await using var scope = _scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<GuildStore>().AddCommissionAsync(characterId, spent);
+            }
+            catch (Exception ex) { _log.LogWarning(ex, "Rookie commission failed (the purchase itself went through)"); }
+        });
+    }
 
     public Task DisbandGuildAsync(string connectionId)
         => GuildOp(connectionId, (g, s) => g.DisbandAsync(s.CharacterId), (s, r, sends) =>
@@ -122,7 +172,7 @@ public sealed partial class WorldHost
         {
             var membership = await store.MembershipAsync(session.CharacterId);
             var info = await store.InfoAsync(session.CharacterId, names.Contains);
-            lock (_gate) session.Guild = membership;
+            lock (_gate) SetGuild(session, membership);
             sends.Add(new(session.ConnectionId, WorldHubNames.Guild, info));
         }
         await DispatchAsync(sends);
@@ -137,6 +187,15 @@ public sealed partial class WorldHost
         foreach (var other in _sessions.Values)
             if ((other.Guild?.GuildId == guildId || other == also) && other.CharacterId != skip)
                 sends.Add(Notice(other, code, args));
+    }
+
+    /// <summary>Updates the session's membership and what it means in the sim (a rookie's XP
+    /// bonus). Under the lock.</summary>
+    private void SetGuild(Session s, GuildMembership? membership)
+    {
+        s.Guild = membership;
+        if (_sim.GetPlayer(s.PlayerId) is { } p)
+            p.XpBonus = membership?.Rank == GuildRank.Rookie ? GuildStore.RookieXpBonus : 0;
     }
 
     private Session? OnlineCharacter(int? characterId)

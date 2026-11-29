@@ -12,6 +12,7 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
     public DbSet<MonoGuild> Guilds => Set<MonoGuild>();
     public DbSet<MonoGuildMember> GuildMembers => Set<MonoGuildMember>();
     public DbSet<MonoGuildInvite> GuildInvites => Set<MonoGuildInvite>();
+    public DbSet<MonoGuildApplication> GuildApplications => Set<MonoGuildApplication>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -58,6 +59,13 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
             e.HasOne(i => i.Invitee).WithMany().HasForeignKey(i => i.InviteeCharacterId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(i => new { i.GuildId, i.InviteeCharacterId }).IsUnique();
             e.Property(i => i.InviterName).HasMaxLength(50);
+        });
+        modelBuilder.Entity<MonoGuildApplication>(e =>
+        {
+            e.HasOne(a => a.Guild).WithMany(g => g.Applications).HasForeignKey(a => a.GuildId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(a => a.Applicant).WithMany().HasForeignKey(a => a.ApplicantCharacterId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(a => new { a.GuildId, a.ApplicantCharacterId }).IsUnique();
+            e.Property(a => a.Message).HasMaxLength(Services.GuildStoreLimits.MessageLength);
         });
 
         modelBuilder.Entity<SessionRevocation>(e =>
