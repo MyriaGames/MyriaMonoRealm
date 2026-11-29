@@ -18,7 +18,7 @@ namespace Myria.Server.MonoRealm.Controllers;
 [Route("api/characters")]
 [Authorize]
 [EnableRateLimiting("authenticated")]
-public class CharactersController(CharacterStore characters, BanService bans) : ControllerBase
+public class CharactersController(CharacterStore characters, BanService bans, World.WorldHost world) : ControllerBase
 {
     private string User_ => User.Identity!.Name!;
 
@@ -78,6 +78,11 @@ public class CharactersController(CharacterStore characters, BanService bans) : 
     {
         // Deleting a banned character would be a way to shed the ban.
         if (await RejectIfCharacterBannedAsync(name) is { } banned) return banned;
+        // Not while it's being played (e.g. from another PC): the session would play on with a
+        // character that no longer exists (the classic realm's V02-011 rule).
+        if (world.Online().Any(o => string.Equals(o.User, User_, StringComparison.OrdinalIgnoreCase)
+                                 && string.Equals(o.Character, name, StringComparison.OrdinalIgnoreCase)))
+            return Conflict(new { code = "in_play", message = "This character is in the world right now. Leave the world with it first." });
         return await characters.DeleteAsync(User_, name) ? NoContent() : NotFound();
     }
 

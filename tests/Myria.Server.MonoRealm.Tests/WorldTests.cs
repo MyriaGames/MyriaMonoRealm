@@ -150,6 +150,21 @@ public class WorldTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ACharacterInTheWorld_CantBeDeleted_UntilItLeaves()
+    {
+        var p = await Connect("alice");
+        Assert.True((await p.Enter("Aria")).Ok);
+
+        var api = _realm.ClientFor("alice");
+        var refused = await api.DeleteAsync("/api/characters/Aria");
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("in_play", await refused.Content.ReadAsStringAsync());
+
+        await p.Connection.InvokeAsync(WorldHubNames.LeaveWorld);
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, (await api.DeleteAsync("/api/characters/Aria")).StatusCode);
+    }
+
+    [Fact]
     public async Task Enter_SomeoneElsesOrAMissingCharacter_IsRefused()
     {
         var bob = await Connect("bob");
