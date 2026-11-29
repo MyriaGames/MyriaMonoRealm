@@ -70,6 +70,7 @@ public sealed partial class WorldHost
                 var to = ByName(target);
                 if (to is null) { sends.Add(Notice(s, ChatCodes.NotOnline, target?.Trim() ?? "")); break; }
                 if (to == s)    { sends.Add(Notice(s, ChatCodes.CantTargetSelf)); break; }
+                if (Blocks(to, s)) { sends.Add(Notice(s, ChatCodes.CantMessage, to.Name)); break; }
                 sends.Add(new(to.ConnectionId, WorldHubNames.Chat, line));
                 sends.Add(new(s.ConnectionId, WorldHubNames.Chat, line with { To = to.Name }));
                 break;
@@ -95,6 +96,8 @@ public sealed partial class WorldHost
     {
         if (ByName(targetName) is not { } to)
             return Parties.Outcome.Tell(s.PlayerId, ChatCodes.NotOnline, targetName?.Trim() ?? "");
+        // MP8: an invite to someone who blocks you looks sent and goes nowhere (the classic rule).
+        if (Blocks(to, s)) return Parties.Outcome.Tell(s.PlayerId, ChatCodes.InviteSent, to.Name);
         var outcome = _parties.Invite(s.PlayerId, to.PlayerId, NameOf);
         if (_parties.HasInvite(to.PlayerId, s.PlayerId))
             sends.Add(new(to.ConnectionId, WorldHubNames.PartyInvite, s.Name));

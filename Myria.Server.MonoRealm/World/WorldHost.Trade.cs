@@ -42,6 +42,8 @@ public sealed partial class WorldHost
         if (_trades.ContainsKey(s.PlayerId))  { sends.Add(Notice(s, ChatCodes.TradeSelfBusy)); return; }
         if (_trades.ContainsKey(to.PlayerId)) { sends.Add(Notice(s, ChatCodes.TradeBusy, to.Name)); return; }
         if (!InTradeRange(s, to))             { sends.Add(Notice(s, ChatCodes.TradeTooFar, to.Name)); return; }
+        // MP8: a proposal to someone who blocks you looks sent, and goes nowhere (the classic party rule).
+        if (Blocks(to, s)) { sends.Add(Notice(s, ChatCodes.TradeInviteSent, to.Name)); return; }
 
         _tradeInvites[to.PlayerId] = (s.PlayerId, DateTime.UtcNow + TradeInviteLifetime);
         sends.Add(new(to.ConnectionId, WorldHubNames.TradeInvite, s.Name));

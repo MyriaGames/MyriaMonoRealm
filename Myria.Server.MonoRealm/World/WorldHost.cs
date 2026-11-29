@@ -96,6 +96,8 @@ public sealed partial class WorldHost : BackgroundService
         public int CharacterId;
         /// <summary>The character's guild (MP7), kept in step with the database; null: none.</summary>
         public GuildMembership? Guild;
+        /// <summary>Characters that block this one (MP8): its whispers, invites and trades don't reach them.</summary>
+        public readonly HashSet<int> BlockedBy = new();
     }
 
     /// <summary>Who is in the world right now (the operator API's online list).</summary>
@@ -150,6 +152,9 @@ public sealed partial class WorldHost : BackgroundService
                                            player.VisitedFaces.Order().ToList());
         }
         await GuildPresenceAsync(stored.Id, membership?.GuildId, entering: true);
+        Session? entering;
+        lock (_gate) _byConnection.TryGetValue(context.ConnectionId, out entering);
+        if (entering is not null) await FriendPresenceAsync(entering, entering: true);
         return entered;
     }
 
@@ -160,6 +165,7 @@ public sealed partial class WorldHost : BackgroundService
         string? user;
         List<Send> exitNotices;
         (int CharacterId, int? GuildId) guild;
+        Session? leaving;
         lock (_gate)
         {
             if (!_byConnection.Remove(connectionId, out var session)) return;
@@ -170,12 +176,14 @@ public sealed partial class WorldHost : BackgroundService
             save = SaveOf(session);
             user = session.User;
             guild = (session.CharacterId, session.Guild?.GuildId);
+            leaving = session;
             _sim.RemovePlayer(session.PlayerId);
             _log.LogInformation("{User} left the world ({Character})", session.User, session.Name);
         }
         await DispatchAsync(exitNotices);
         if (save is not null) await SaveAsync(user, save);
         if (guild.GuildId is not null) await GuildPresenceAsync(guild.CharacterId, guild.GuildId, entering: false);
+        await FriendPresenceAsync(leaving, entering: false);
     }
 
     /// <summary>Throws the account's character out of the world (operator kick, account deletion or

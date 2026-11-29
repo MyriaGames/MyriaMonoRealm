@@ -136,6 +136,14 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public Task ReadyTrade() => world.ReadyTradeAsync(Conn);
     public Task CancelTrade() => world.CancelTradeAsync(Conn);
 
+    // ── Friends and blocks (MP8) ──────────────────────────────────────────────
+
+    public Task RequestFriend(string characterName) => world.RequestFriendAsync(Conn, characterName ?? "");
+    public Task AcceptFriend(string characterName) => world.AcceptFriendAsync(Conn, characterName ?? "");
+    public Task RemoveFriend(string characterName) => world.RemoveFriendAsync(Conn, characterName ?? "");
+    public Task BlockCharacter(string characterName) => world.BlockCharacterAsync(Conn, characterName ?? "");
+    public Task UnblockCharacter(string characterName) => world.UnblockCharacterAsync(Conn, characterName ?? "");
+
     // ── Guilds (MP7) ──────────────────────────────────────────────────────────
 
     public Task CreateGuild(string tag, string name) => world.CreateGuildAsync(Conn, tag ?? "", name ?? "");

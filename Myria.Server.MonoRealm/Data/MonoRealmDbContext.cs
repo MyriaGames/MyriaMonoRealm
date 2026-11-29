@@ -15,6 +15,8 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
     public DbSet<MonoGuildApplication> GuildApplications => Set<MonoGuildApplication>();
     public DbSet<MonoGuildHall> GuildHalls => Set<MonoGuildHall>();
     public DbSet<MonoGuildHallRoom> GuildHallRooms => Set<MonoGuildHallRoom>();
+    public DbSet<MonoFriendship> Friendships => Set<MonoFriendship>();
+    public DbSet<MonoBlock> Blocks => Set<MonoBlock>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -61,6 +63,21 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
             e.HasOne(i => i.Invitee).WithMany().HasForeignKey(i => i.InviteeCharacterId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(i => new { i.GuildId, i.InviteeCharacterId }).IsUnique();
             e.Property(i => i.InviterName).HasMaxLength(50);
+        });
+        // Friends and blocks (MP8): they go with either character.
+        modelBuilder.Entity<MonoFriendship>(e =>
+        {
+            e.HasOne(f => f.Requester).WithMany().HasForeignKey(f => f.RequesterId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(f => f.Addressee).WithMany().HasForeignKey(f => f.AddresseeId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(f => new { f.RequesterId, f.AddresseeId }).IsUnique();
+            e.HasIndex(f => f.AddresseeId);
+        });
+        modelBuilder.Entity<MonoBlock>(e =>
+        {
+            e.HasKey(b => new { b.BlockerId, b.BlockedId });
+            e.HasOne(b => b.Blocker).WithMany().HasForeignKey(b => b.BlockerId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(b => b.Blocked).WithMany().HasForeignKey(b => b.BlockedId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(b => b.BlockedId);
         });
         modelBuilder.Entity<MonoGuildHall>(e =>
         {

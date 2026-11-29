@@ -120,6 +120,13 @@ its drops; one who joins later has none.
   no longer be inside; a character leaving the world inside is stored at its door. Migration
   `GuildHalls`.
 
+**Friends and blocks (MP8): done in code, not yet play-tested.** `RequestFriend` (by name, also
+offline characters), `AcceptFriend`, `RemoveFriend` (unfriend, decline or withdraw),
+`BlockCharacter`, `UnblockCharacter` (`Services/FriendStore`, the classic rules; migration
+`FriendsAndBlocks`). The realm pushes `Friends` (friends with online state and place, requests,
+blocks) after every change and when a friend comes or goes. A block refuses whispers and silently
+drops party invites and trade proposals to the blocker; blocking ends a friendship.
+
 **Next:** play-testing.
 
 ## Layout

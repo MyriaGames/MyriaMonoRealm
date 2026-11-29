@@ -46,6 +46,24 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.ToTable("AccountBans");
                 });
 
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoBlock", b =>
+                {
+                    b.Property<int>("BlockerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("BlockedId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("BlockerId", "BlockedId");
+
+                    b.HasIndex("BlockedId");
+
+                    b.ToTable("Blocks");
+                });
+
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoCharacter", b =>
                 {
                     b.Property<int>("Id")
@@ -118,6 +136,34 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("Characters");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoFriendship", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Accepted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AddresseeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RequesterId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AddresseeId");
+
+                    b.HasIndex("RequesterId", "AddresseeId")
+                        .IsUnique();
+
+                    b.ToTable("Friendships");
                 });
 
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuild", b =>
@@ -301,6 +347,44 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.HasKey("Username");
 
                     b.ToTable("SessionRevocations");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoBlock", b =>
+                {
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoCharacter", "Blocked")
+                        .WithMany()
+                        .HasForeignKey("BlockedId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoCharacter", "Blocker")
+                        .WithMany()
+                        .HasForeignKey("BlockerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Blocked");
+
+                    b.Navigation("Blocker");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoFriendship", b =>
+                {
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoCharacter", "Addressee")
+                        .WithMany()
+                        .HasForeignKey("AddresseeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoCharacter", "Requester")
+                        .WithMany()
+                        .HasForeignKey("RequesterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Addressee");
+
+                    b.Navigation("Requester");
                 });
 
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildApplication", b =>

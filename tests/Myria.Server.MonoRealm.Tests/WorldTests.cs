@@ -72,6 +72,7 @@ public class WorldTests : IAsyncLifetime
         connection.On<ShopState?>(WorldHubNames.MyShop, state => player.MyShops.Enqueue(state));
         connection.On<ShopView?>(WorldHubNames.ShopView, view => player.ShopViews.Enqueue(view));
         connection.On<GuildInfo>(WorldHubNames.Guild, info => player.Guilds.Enqueue(info));
+        connection.On<FriendsInfo>(WorldHubNames.Friends, info => player.Friends.Enqueue(info));
         await connection.StartAsync();
         _connections.Add(connection);
         return player;
@@ -90,6 +91,7 @@ public class WorldTests : IAsyncLifetime
         public ConcurrentQueue<ShopState?> MyShops { get; } = new();
         public ConcurrentQueue<ShopView?> ShopViews { get; } = new();
         public ConcurrentQueue<GuildInfo> Guilds { get; } = new();
+        public ConcurrentQueue<FriendsInfo> Friends { get; } = new();
 
         /// <summary>The next trade window update that matches (null: the window closed).</summary>
         public async Task<TradeState?> NextTrade(Func<TradeState?, bool> match)
@@ -627,6 +629,33 @@ public class WorldTests : IAsyncLifetime
         await alice.Connection.InvokeAsync(WorldHubNames.LeaveGuildHall);
         var outside = await alice.NextSnapshot(s => plots.RoomAt(s.Self.Face) is null);
         Assert.True(System.Numerics.Vector2.Distance(new(outside.Self.X, outside.Self.Z), spot) < 0.5f);
+    }
+
+    [Fact]
+    public async Task Friends_RequestAccept_ShowOnline_AndABlockStopsWhispersInvitesAndTrades()
+    {
+        var (alice, bob) = await TwoInTheWorld();
+        await alice.Connection.InvokeAsync(WorldHubNames.RequestFriend, "brom");
+        Assert.Equal("Aria", (await NextChat(bob, l => l.Code == ChatCodes.FriendRequested)).Args![0]);
+        await Next(bob.Friends, f => f.Incoming.Contains("Aria"));
+        await bob.Connection.InvokeAsync(WorldHubNames.AcceptFriend, "Aria");
+        await NextChat(alice, l => l.Code == ChatCodes.FriendAdded);
+        var list = await Next(alice.Friends, f => f.Friends.Count == 1);
+        Assert.True(list.Friends[0] is { Name: "Brom", Online: true, Place: not null });
+
+        await alice.Connection.InvokeAsync(WorldHubNames.BlockCharacter, "Brom");
+        await Next(alice.Friends, f => f.Blocked.Contains("Brom") && f.Friends.Count == 0);
+        await bob.Connection.InvokeAsync(WorldHubNames.SendChat, ChatChannels.Whisper, "hello?", "Aria");
+        Assert.Equal("Aria", (await NextChat(bob, l => l.Code == ChatCodes.CantMessage)).Args![0]);
+
+        await bob.Connection.InvokeAsync(WorldHubNames.InviteToParty, "Aria");
+        await NextChat(bob, l => l.Code == ChatCodes.InviteSent);        // looks sent ...
+        await bob.Connection.InvokeAsync(WorldHubNames.ProposeTrade, "Aria");
+        await NextChat(bob, l => l.Code == ChatCodes.TradeInviteSent);
+        await Task.Delay(300);
+        Assert.Empty(alice.Invites);                                      // ... and never arrives
+        Assert.Empty(alice.TradeInvites);
+        Assert.DoesNotContain(alice.Chat, l => l.Channel == ChatChannels.Whisper);
     }
 
     private static async Task<ChatLine> NextChat(Player p, Func<ChatLine, bool> match)
