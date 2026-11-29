@@ -41,8 +41,8 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
   level, position, health), next to the monsters on the player's own face.
 - Monsters keep Lib's aggro per player (attacks, skills and poison ticks earn threat, taunting
   skills more) and go for whoever has the most, so a Knight can hold them off the damage dealers.
-- A kill pays everyone who fought the monster and stands on its face: full XP, quest credit and
-  their own loot roll each. Players who fell in the fight get the quest credit only, as in Lib.
+- A kill pays everyone who fought the monster and stands on its face: full XP and quest credit.
+  Players who fell in the fight get the quest credit only, as in Lib. (Loot: see slice 3.)
 
 **P4, slice 1 (non-combat actions): done in code, not yet play-tested.**
 - Shop (buy, sell), crafting and upgrading, quests (accept, turn in), equipping, gathering, the
@@ -63,9 +63,11 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
   it, and group heals and buffs reach members nearby. Loot stays one roll per player.
 
 **P4, slice 3 (ground loot, the map): done in code, not yet play-tested.**
-- Loot that doesn't fit a full inventory stays on the ground where the monster died, for the
-  player whose roll it was (`PickUpLoot`, within 3 units; snapshots carry the player's drops).
-  At most 20 drops per player; they're gone when the player leaves the world.
+- A kill's loot is rolled once and lies on the ground where the monster died (2026-11-29). It
+  belongs to the party (its members' damage added up) or player without a party that dealt the
+  most damage; a tie goes to the killer. Only they see it and can pick it up (`PickUpLoot`,
+  within 3 units; snapshots carry the drops a player may take). Drops vanish after 5 minutes, or
+  when nobody who may take them is left in the world; at most 30 per player.
 - The faces a character has walked on are stored (`VisitedFaces`) and come back with
   `EnterWorld`, so the world map stays explored between sessions.
 
@@ -77,9 +79,10 @@ and it lists Mono realms only to the Mono client (`GET /api/realms?client=mono`)
   itself, upgrades kept; coins 1:1; everything re-checked), and both characters are saved at once.
 
 **Loot master: done in code, not yet play-tested.** The party leader can name a loot master
-(`SetLootMaster`, null to clear; off by default). A member's loot roll then goes to the loot
-master, but only for kills the loot master fought in too and survived; XP and quest credit stay
-with each player. Cleared when the loot master leaves the party.
+(`SetLootMaster`, null to clear). Without one every member from the kill can pick up the
+party's drops; with one only the loot master can. XP and quest credit stay with each player.
+Cleared when the loot master leaves the party. A member who leaves the party loses the claim to
+its drops; one who joins later has none.
 
 **Next:** play-testing.
 
