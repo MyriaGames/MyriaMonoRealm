@@ -44,9 +44,8 @@ public sealed partial class WorldHost
         switch (channel)
         {
             case ChatChannels.Say:
-                foreach (var other in _sessions.Values)
-                    if (_sim.GetPlayer(other.PlayerId) is { } o
-                        && Vector2.Distance(o.Position, me.Position) <= WorldMessages.PlayerInterestRadius)
+                foreach (var o in _sim.PlayersWithin(me.Position, WorldMessages.PlayerInterestRadius))
+                    if (_sessions.TryGetValue(o.Id, out var other))
                         sends.Add(new(other.ConnectionId, WorldHubNames.Chat, line));
                 break;
 
