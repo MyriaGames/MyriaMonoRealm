@@ -27,11 +27,13 @@ public static class ClientVersionGate
     public static bool IsOutdated(string? clientVersion, Version required) =>
         Parse(clientVersion) is not { } v || v < required;
 
-    /// <summary>Every game endpoint and the world hub, not the operator API (/api/admin is called by
-    /// the auth server and the admin site, which send no client version).</summary>
+    /// <summary>Every game endpoint and the world hub, but not the operator API (/api/admin is called
+    /// by the auth server and the admin site, which send no client version) nor the public, read-only
+    /// /api/status the website polls for its realm list (the classic realm's gate made the homepage
+    /// show every realm "Offline", see web.md).</summary>
     public static bool Applies(PathString path) =>
         (path.StartsWithSegments("/api") || path.StartsWithSegments("/hubs"))
-        && !path.StartsWithSegments("/api/admin");
+        && !path.StartsWithSegments("/api/admin") && !path.StartsWithSegments("/api/status");
 
     public static string Message(Version required) =>
         $"Your Myria World is out of date - this realm needs version {required} or newer. " +

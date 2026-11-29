@@ -47,6 +47,9 @@ public class ClientVersionGateTests
         // The world hub's negotiate endpoint is gated too.
         Assert.Equal(HttpStatusCode.UpgradeRequired, (await none.PostAsync("/hubs/world/negotiate?negotiateVersion=1", null)).StatusCode);
 
+        // The public status the website polls stays open.
+        Assert.Equal(HttpStatusCode.OK, (await realm.CreateClient().GetAsync("/api/status")).StatusCode);
+
         // Auth server and admin site call the operator API without a client version.
         Assert.Equal(HttpStatusCode.OK, (await realm.AdminClient().GetAsync("/api/admin/bans")).StatusCode);
     }
