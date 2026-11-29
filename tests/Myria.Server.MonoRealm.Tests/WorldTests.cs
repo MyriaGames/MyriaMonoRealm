@@ -433,11 +433,11 @@ public class WorldTests : IAsyncLifetime
     public async Task Actions_OutsideTheWorld_OrOnMissingItems_AreRefused()
     {
         var p = await Connect("alice");
-        var outside = await p.Connection.InvokeAsync<ActionReply<EquipItemResult>>(WorldHubNames.Equip, new ItemRef("anything"));
+        var outside = await p.Connection.InvokeAsync<ActionReply<EquipItemResult>>(WorldHubNames.Equip, new ItemRef("anything"), (string?)null);
         Assert.Equal(World.WorldHub.NotInWorld, outside.Result.Reason);
 
         await p.Enter("Aria");
-        var missing = await p.Connection.InvokeAsync<ActionReply<EquipItemResult>>(WorldHubNames.Equip, new ItemRef("no_such_item"));
+        var missing = await p.Connection.InvokeAsync<ActionReply<EquipItemResult>>(WorldHubNames.Equip, new ItemRef("no_such_item"), (string?)null);
         Assert.Equal("item_not_found", missing.Result.Reason);
         var empty = await p.Connection.InvokeAsync<ActionReply<GameActionResult>>(WorldHubNames.Unequip, "Weapon");
         Assert.False(empty.Result.Success);

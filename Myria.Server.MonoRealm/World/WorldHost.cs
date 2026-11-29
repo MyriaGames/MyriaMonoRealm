@@ -56,7 +56,6 @@ public sealed partial class WorldHost : BackgroundService
         _sim = new WorldSim(_mesh, layout,
             roomById: RoomService.GetRoomById,
             canEnter: (c, room) => RoomService.CanEnterRoom(room, c),
-            isNight:  () => _clock.IsNight,
             waypoints: Waypoints.Build(_mesh));
         _npcReach = new NpcReach(_mesh, RoomService.GetRoomById);
         _plots = GuildPlots.From(_mesh);
