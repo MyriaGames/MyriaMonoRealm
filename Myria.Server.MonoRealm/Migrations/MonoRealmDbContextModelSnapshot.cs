@@ -187,6 +187,53 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.ToTable("GuildApplications");
                 });
 
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildHall", b =>
+                {
+                    b.Property<int>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("AcquiredAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("DoorRoomId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<float>("DoorX")
+                        .HasColumnType("REAL");
+
+                    b.Property<float>("DoorZ")
+                        .HasColumnType("REAL");
+
+                    b.Property<int>("Plot")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("GuildId");
+
+                    b.HasIndex("Plot")
+                        .IsUnique();
+
+                    b.ToTable("GuildHalls");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildHallRoom", b =>
+                {
+                    b.Property<int>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Room")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MinRank")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("GuildId", "Room");
+
+                    b.ToTable("GuildHallRooms");
+                });
+
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildInvite", b =>
                 {
                     b.Property<int>("Id")
@@ -275,6 +322,28 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.Navigation("Guild");
                 });
 
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildHall", b =>
+                {
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoGuild", "Guild")
+                        .WithOne("Hall")
+                        .HasForeignKey("Myria.Server.MonoRealm.Models.MonoGuildHall", "GuildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Guild");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildHallRoom", b =>
+                {
+                    b.HasOne("Myria.Server.MonoRealm.Models.MonoGuildHall", "Hall")
+                        .WithMany("Rooms")
+                        .HasForeignKey("GuildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Hall");
+                });
+
             modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildInvite", b =>
                 {
                     b.HasOne("Myria.Server.MonoRealm.Models.MonoGuild", "Guild")
@@ -317,9 +386,16 @@ namespace Myria.Server.MonoRealm.Migrations
                 {
                     b.Navigation("Applications");
 
+                    b.Navigation("Hall");
+
                     b.Navigation("Invites");
 
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("Myria.Server.MonoRealm.Models.MonoGuildHall", b =>
+                {
+                    b.Navigation("Rooms");
                 });
 #pragma warning restore 612, 618
         }

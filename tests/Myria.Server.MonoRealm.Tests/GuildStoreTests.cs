@@ -206,6 +206,49 @@ public class GuildStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AHouse_IsPaidFromTheTreasury_OnePerGuildAndPlot_AndItsRoomsToo()
+    {
+        await Guild();
+        const long silver = Myria.Mono.Lib.Guilds.GuildHallRules.Silver;
+        await Refused(GuildReasons.NotEnoughInTreasury, g => g.AcquireHallAsync(_ids["Lea"], GuildPropertyType.House, 0, 1, 2, 9));
+        await Refused(GuildReasons.InsufficientRank, g => g.AcquireHallAsync(_ids["Olaf"], GuildPropertyType.House, 0, 1, 2, 9));
+        await Ok(g => g.DonateAsync(_ids["Olaf"], 260 * silver));
+        await Ok(g => g.AcquireHallAsync(_ids["Lea"], GuildPropertyType.House, 0, 1, 2, 9));
+        await Refused(GuildReasons.HasProperty, g => g.AcquireHallAsync(_ids["Lea"], GuildPropertyType.Base, 1, 1, 2, null));
+
+        int guildId = (await With(g => g.MembershipAsync(_ids["Lea"])))!.GuildId;
+        var hall = (await With(g => g.HallAsync(guildId)))!;
+        Assert.Equal((GuildPropertyType.House, 0, 1f, 2f), (hall.Type, hall.Plot, hall.DoorX, hall.DoorZ));
+        Assert.Equal(GuildRank.Member, Assert.Single(hall.Rooms, r => r.Key == GuildRoomType.GatheringPlace).Value);
+
+        // Rooms: wards and up; 50 silver for the deposit leaves 10, too little for the treasury.
+        await Refused(GuildReasons.InsufficientRank, g => g.BuildRoomAsync(_ids["Olaf"], GuildRoomType.Deposit, false));
+        await Ok(g => g.BuildRoomAsync(_ids["Lea"], GuildRoomType.Deposit, false));
+        await Refused(GuildReasons.RoomBuilt, g => g.BuildRoomAsync(_ids["Lea"], GuildRoomType.Deposit, false));
+        await Refused(GuildReasons.NotEnoughInTreasury, g => g.BuildRoomAsync(_ids["Lea"], GuildRoomType.Treasury, false));
+        await Refused(GuildReasons.MissingMaterials, g => g.BuildRoomAsync(_ids["Lea"], GuildRoomType.Treasury, true));   // a house's rooms cost coins
+        var info = (await With(g => g.InfoAsync(_ids["Lea"], _ => false))).Guild!;
+        Assert.Equal(10 * silver, info.Treasury);
+        Assert.Equal([true, true, false, false, false], info.Hall!.Rooms.Select(r => r.Built));
+
+        // Room ranks: wards and up, built rooms, members at least; the leader's office stays the leader's.
+        await Ok(g => g.SetRoomRankAsync(_ids["Lea"], GuildRoomType.Deposit, GuildRank.Elite));
+        await Refused(GuildReasons.InvalidRank, g => g.SetRoomRankAsync(_ids["Lea"], GuildRoomType.Deposit, GuildRank.Rookie));
+        await Refused(GuildReasons.InvalidRank, g => g.SetRoomRankAsync(_ids["Lea"], GuildRoomType.LeaderOffice, GuildRank.Officer));
+        await Refused(GuildReasons.RoomNotBuilt, g => g.SetRoomRankAsync(_ids["Lea"], GuildRoomType.Treasury, GuildRank.Member));
+
+        // Another guild can't have the same plot; a base is free, its rooms come from materials.
+        await Ok(g => g.CreateAsync(_ids["Nils"], "SB", "Stone Bears"));
+        await Refused(GuildReasons.NoFreePlot, g => g.AcquireHallAsync(_ids["Nils"], GuildPropertyType.Base, 0, 50, 50, null));
+        await Ok(g => g.AcquireHallAsync(_ids["Nils"], GuildPropertyType.Base, 1, 50, 50, null));
+        await Refused(GuildReasons.MissingMaterials, g => g.BuildRoomAsync(_ids["Nils"], GuildRoomType.Deposit, false));
+        await Ok(g => g.BuildRoomAsync(_ids["Nils"], GuildRoomType.Deposit, true));
+
+        await Ok(g => g.DisbandAsync(_ids["Nils"]));
+        Assert.Single(await With(g => g.HallsAsync()));                   // the base went with its guild
+    }
+
+    [Fact]
     public async Task DeletingTheLeader_PassesTheGuildOn()
     {
         await Guild();

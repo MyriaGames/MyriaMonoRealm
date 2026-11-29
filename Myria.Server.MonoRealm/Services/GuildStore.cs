@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Myria.Mono.Lib.Guilds;
 using Myria.Mono.Lib.Net;
 using Myria.Server.MonoRealm.Data;
 using Myria.Server.MonoRealm.Models;
@@ -282,6 +283,100 @@ public partial class GuildStore(MonoRealmDbContext db)
         return commission;
     }
 
+    // ── Houses and bases (slice 3) ────────────────────────────────────────────
+
+    /// <summary>Every guild's house or base, for the world to keep (doors, plots, room ranks).</summary>
+    public async Task<List<HallRecord>> HallsAsync()
+        => (await db.GuildHalls.AsNoTracking().Include(h => h.Rooms).Include(h => h.Guild).ToListAsync()).Select(Record).ToList();
+
+    public async Task<HallRecord?> HallAsync(int guildId)
+        => await db.GuildHalls.AsNoTracking().Include(h => h.Rooms).Include(h => h.Guild).FirstOrDefaultAsync(h => h.GuildId == guildId)
+            is { } hall ? Record(hall) : null;
+
+    /// <summary>
+    /// The leader takes a house (paid from the treasury) or base (free) on <paramref name="plot"/>,
+    /// with its door where the leader stands. Where that may be, and which plot is free, is the
+    /// world's to decide; this checks rank, one property per guild and the treasury.
+    /// </summary>
+    public async Task<GuildResult> AcquireHallAsync(int byId, GuildPropertyType type, int plot, float x, float z, int? roomId)
+    {
+        var me = await Member(byId);
+        if (me is null) return GuildResult.Refused(GuildReasons.NotInGuild);
+        if (me.Rank != GuildRank.Leader) return GuildResult.Refused(GuildReasons.InsufficientRank);
+        if (await db.GuildHalls.AnyAsync(h => h.GuildId == me.GuildId)) return GuildResult.Refused(GuildReasons.HasProperty);
+        if (await db.GuildHalls.AnyAsync(h => h.Plot == plot)) return GuildResult.Refused(GuildReasons.NoFreePlot);
+
+        await using var tx = await db.Database.BeginTransactionAsync();
+        long price = type == GuildPropertyType.House ? GuildHallRules.HousePrice : 0;
+        if (!await Spend(me.GuildId, price)) return GuildResult.Refused(GuildReasons.NotEnoughInTreasury);
+        db.GuildHalls.Add(new MonoGuildHall
+        {
+            GuildId = me.GuildId, Type = type, Plot = plot, DoorX = x, DoorZ = z, DoorRoomId = roomId,
+            Rooms = [new MonoGuildHallRoom { Room = GuildRoomType.GatheringPlace, MinRank = GuildRank.Member }],
+        });
+        try { await db.SaveChangesAsync(); }
+        catch (DbUpdateException) { return GuildResult.Refused(GuildReasons.NoFreePlot); }   // the transaction rolls back
+        await tx.CommitAsync();
+        return Done(me);
+    }
+
+    /// <summary>
+    /// Wards and up add a room: a house's is paid from the treasury; a base's materials are the
+    /// world's to take from the builder first (<paramref name="paidInMaterials"/>).
+    /// </summary>
+    public async Task<GuildResult> BuildRoomAsync(int byId, GuildRoomType room, bool paidInMaterials)
+    {
+        var me = await Member(byId);
+        if (me is null) return GuildResult.Refused(GuildReasons.NotInGuild);
+        if (me.Rank < GuildRank.Ward) return GuildResult.Refused(GuildReasons.InsufficientRank);
+        var hall = await db.GuildHalls.Include(h => h.Rooms).FirstOrDefaultAsync(h => h.GuildId == me.GuildId);
+        if (hall is null) return GuildResult.Refused(GuildReasons.NoProperty);
+        if (hall.Rooms.Any(r => r.Room == room) || room == GuildRoomType.GatheringPlace) return GuildResult.Refused(GuildReasons.RoomBuilt);
+        if (paidInMaterials != (hall.Type == GuildPropertyType.Base)) return GuildResult.Refused(GuildReasons.MissingMaterials);
+
+        await using var tx = await db.Database.BeginTransactionAsync();
+        if (hall.Type == GuildPropertyType.House && !await Spend(me.GuildId, GuildHallRules.HouseRoomPrice(room)))
+            return GuildResult.Refused(GuildReasons.NotEnoughInTreasury);
+        hall.Rooms.Add(new MonoGuildHallRoom { Room = room, MinRank = GuildHallRules.DefaultMinRank(room) });
+        try { await db.SaveChangesAsync(); }
+        catch (DbUpdateException) { return GuildResult.Refused(GuildReasons.RoomBuilt); }
+        await tx.CommitAsync();
+        return Done(me);
+    }
+
+    /// <summary>Wards and up set the lowest rank that may enter a built room.</summary>
+    public async Task<GuildResult> SetRoomRankAsync(int byId, GuildRoomType room, GuildRank rank)
+    {
+        var me = await Member(byId);
+        if (me is null) return GuildResult.Refused(GuildReasons.NotInGuild);
+        if (me.Rank < GuildRank.Ward) return GuildResult.Refused(GuildReasons.InsufficientRank);
+        if (!GuildHallRules.ValidMinRank(room, rank)) return GuildResult.Refused(GuildReasons.InvalidRank);
+        var row = await db.GuildHallRooms.FirstOrDefaultAsync(r => r.GuildId == me.GuildId && r.Room == room);
+        if (row is null) return GuildResult.Refused(GuildReasons.RoomNotBuilt);
+        row.MinRank = rank;
+        await db.SaveChangesAsync();
+        return Done(me) with { Rank = rank };
+    }
+
+    /// <summary>A member's gift to the treasury (the world takes the coins from the character first).</summary>
+    public async Task<GuildResult> DonateAsync(int characterId, long bronze)
+    {
+        var me = await Member(characterId);
+        if (me is null) return GuildResult.Refused(GuildReasons.NotInGuild);
+        if (bronze <= 0) return GuildResult.Refused(GuildReasons.NotEnoughMoney);
+        await db.Guilds.Where(g => g.Id == me.GuildId).ExecuteUpdateAsync(s => s.SetProperty(g => g.Treasury, g => g.Treasury + bronze));
+        return Done(me);
+    }
+
+    /// <summary>Takes <paramref name="bronze"/> from the treasury if it holds that much (atomic).</summary>
+    private async Task<bool> Spend(int guildId, long bronze)
+        => bronze <= 0 || await db.Guilds.Where(g => g.Id == guildId && g.Treasury >= bronze)
+                                         .ExecuteUpdateAsync(s => s.SetProperty(g => g.Treasury, g => g.Treasury - bronze)) == 1;
+
+    private static HallRecord Record(MonoGuildHall h)
+        => new(h.GuildId, h.Guild.Tag, h.Guild.Name, h.Type, h.Plot, h.DoorX, h.DoorZ, h.DoorRoomId,
+               h.Rooms.ToDictionary(r => r.Room, r => r.MinRank));
+
     /// <summary>The character's guild with its roster, and its pending invites; online tells which
     /// members are in the world.</summary>
     public async Task<GuildInfo> InfoAsync(int characterId, Func<string, bool> online)
@@ -306,8 +401,14 @@ public partial class GuildStore(MonoRealmDbContext db)
                 .Select(a => new { a.Id, a.Applicant.Name, a.Applicant.Level, a.Applicant.Class, a.Message, a.CreatedAt })
                 .ToListAsync())
                 .OrderBy(a => a.CreatedAt).Select(a => new GuildApplicationState(a.Id, a.Name, a.Level, a.Class, a.Message)).ToList();
+        GuildHallState? hallState = null;
+        if (await HallAsync(me.GuildId) is { } hall)
+            hallState = new GuildHallState(hall.Type, hall.DoorX, hall.DoorZ,
+                hall.DoorRoomId is int r ? Myria.Lib.Core.Services.RoomService.GetRoomById(r)?.Name : null,
+                Enum.GetValues<GuildRoomType>().Select(room => hall.Rooms.TryGetValue(room, out var min)
+                    ? new GuildRoomState(room, true, min) : new GuildRoomState(room, false, GuildHallRules.DefaultMinRank(room))).ToList());
         return new GuildInfo(new GuildState(me.Guild.Name, me.Guild.Tag, me.Rank, members, me.Guild.Treasury,
-                                            me.Guild.ApplicationsOpen, applications), invites);
+                                            me.Guild.ApplicationsOpen, applications, hallState), invites);
     }
 
     /// <summary>The guild's officers and leader (they handle applications).</summary>
@@ -399,3 +500,8 @@ public static class GuildStoreLimits
 {
     public const int MessageLength = 300;
 }
+
+/// <summary>A guild's house or base as the world keeps it: whose, which plot, where the door is, and
+/// the built rooms with the lowest rank each lets in.</summary>
+public sealed record HallRecord(int GuildId, string Tag, string GuildName, GuildPropertyType Type, int Plot,
+                                float DoorX, float DoorZ, int? DoorRoomId, IReadOnlyDictionary<GuildRoomType, GuildRank> Rooms);

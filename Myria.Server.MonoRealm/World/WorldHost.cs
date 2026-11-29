@@ -59,7 +59,11 @@ public sealed partial class WorldHost : BackgroundService
             isNight:  () => _clock.IsNight,
             waypoints: Waypoints.Build(_mesh));
         _npcReach = new NpcReach(_mesh, RoomService.GetRoomById);
+        _plots = GuildPlots.From(_mesh);
+        _sim.CanEnterFace = MayEnterFace;   // guild interiors (MP7 slice 3); called under the lock
     }
+
+    private readonly GuildPlots _plots;
 
     private readonly NpcReach _npcReach;
 
@@ -122,6 +126,7 @@ public sealed partial class WorldHost : BackgroundService
             || CharacterJson.Deserialize(stored.Json) is not { } character)
             return EnterWorldResult.Fail(EnterWorldErrors.NotFound);
         var membership = await guilds.MembershipAsync(stored.Id);
+        await EnsureHallsAsync();
 
         EnterWorldResult entered;
         lock (_gate)
@@ -318,6 +323,7 @@ public sealed partial class WorldHost : BackgroundService
             }
 
             TickShops(sends);
+            TickGuildHalls(sends);
 
             bool snapshotTick = _tick % SnapshotEvery == 0;
             var now = DateTime.UtcNow;
@@ -361,6 +367,8 @@ public sealed partial class WorldHost : BackgroundService
         {
             Party   = PartyStateFor(p),
             Shops   = ShopsNear(p),
+            GuildDoors  = DoorsNear(p),
+            LockedFaces = LockedFacesFor(p),
             Players = snap.Players.Select(o => GuildTagOf(o.Id) is { } tag ? o with { GuildTag = tag } : o).ToList(),
         };
     }
@@ -370,7 +378,8 @@ public sealed partial class WorldHost : BackgroundService
     {
         if (_sim.GetPlayer(s.PlayerId) is not { } p) return null;
         var c = p.Character;
-        return new WorldSave(s.Name, c.Race, c.Class, c.Level, CharacterJson.Serialize(c), p.Position.X, p.Position.Y,
+        var at = StoredPosition(p);
+        return new WorldSave(s.Name, c.Race, c.Class, c.Level, CharacterJson.Serialize(c), at.X, at.Y,
                              p.DiscoveredWaypoints.ToList(), p.VisitedFaces.ToList(),
                              s.Shop is { } shop ? ShopRules.Serialize(shop) : null);
     }

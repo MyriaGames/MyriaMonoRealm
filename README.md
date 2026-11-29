@@ -110,7 +110,15 @@ its drops; one who joins later has none.
   `Treasury`; officers promote them to member), applications (`ApplyToGuild` by tag or name with
   an optional message, `ApproveGuildApplication`/`RejectGuildApplication` by officers,
   `SetGuildApplications` by wards and up; migration `GuildApplications`).
-- Later: guild houses and bases.
+- Slice 3: guild houses and bases. `BuyGuildHouse` (the leader, in a city, 200 silver from the
+  treasury) or `FoundGuildBase` (the leader, in the wilds, free) take one of the 32 interior plots
+  in world.json (Mono.Lib `GuildPlots`) and put the guild's door where the leader stands;
+  `EnterGuildHall`/`LeaveGuildHall` go through it. `BuildGuildRoom` (wards and up; a house's rooms
+  cost silver from the treasury, a base's the builder's materials), `SetGuildRoomRank`,
+  `DonateToGuild` (any member). The world keeps every hall in memory for the face gate (unbuilt
+  and rank-locked rooms, other guilds' plots), the doors in snapshots and taking out whoever may
+  no longer be inside; a character leaving the world inside is stored at its door. Migration
+  `GuildHalls`.
 
 **Next:** play-testing.
 

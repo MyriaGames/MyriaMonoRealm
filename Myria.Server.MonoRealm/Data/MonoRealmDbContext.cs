@@ -13,6 +13,8 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
     public DbSet<MonoGuildMember> GuildMembers => Set<MonoGuildMember>();
     public DbSet<MonoGuildInvite> GuildInvites => Set<MonoGuildInvite>();
     public DbSet<MonoGuildApplication> GuildApplications => Set<MonoGuildApplication>();
+    public DbSet<MonoGuildHall> GuildHalls => Set<MonoGuildHall>();
+    public DbSet<MonoGuildHallRoom> GuildHallRooms => Set<MonoGuildHallRoom>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -59,6 +61,17 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
             e.HasOne(i => i.Invitee).WithMany().HasForeignKey(i => i.InviteeCharacterId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(i => new { i.GuildId, i.InviteeCharacterId }).IsUnique();
             e.Property(i => i.InviterName).HasMaxLength(50);
+        });
+        modelBuilder.Entity<MonoGuildHall>(e =>
+        {
+            e.HasKey(h => h.GuildId);
+            e.HasOne(h => h.Guild).WithOne(g => g.Hall).HasForeignKey<MonoGuildHall>(h => h.GuildId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(h => h.Plot).IsUnique();
+        });
+        modelBuilder.Entity<MonoGuildHallRoom>(e =>
+        {
+            e.HasKey(r => new { r.GuildId, r.Room });
+            e.HasOne(r => r.Hall).WithMany(h => h.Rooms).HasForeignKey(r => r.GuildId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<MonoGuildApplication>(e =>
         {

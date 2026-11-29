@@ -579,6 +579,56 @@ public class WorldTests : IAsyncLifetime
         await NextChat(bob, l => l.Code == ChatCodes.NotInGuild);
     }
 
+    [Fact]
+    public async Task GuildHouse_BoughtInACity_HasADoor_MembersWalkIn_LockedRoomsStayShut_AndOut()
+    {
+        var (alice, bob) = await TwoInTheWorld();
+        await alice.Connection.InvokeAsync(WorldHubNames.CreateGuild, "IRW", "Iron Wolves");
+        await Next(alice.Guilds, i => i.Guild is not null);
+
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        var plots = Myria.Mono.Lib.Navigation.GuildPlots.From(world.Sim.Mesh);
+        System.Numerics.Vector2 spot;
+        int aliceId;
+        lock (world.Gate)
+        {
+            var mesh = world.Sim.Mesh;
+            int city = Enumerable.Range(0, plots.FirstFace).First(f => mesh.Faces[f].RoomId is int r
+                && Myria.Lib.Core.Services.RoomService.GetRoomById(r) is { } room
+                && Myria.Lib.Core.Services.Regestries.CityRegistry.GetCityByRoom(room) is not null);
+            spot = Centroid(mesh, city);
+            var alicePlayer = world.Sim.Players.First();
+            aliceId = alicePlayer.Id;
+            world.Sim.Teleport(aliceId, spot);
+            world.Sim.Teleport(world.Sim.Players.Last().Id, spot + new System.Numerics.Vector2(1f, 0f));
+            alicePlayer.Character.Money.SetBalance(250_000);
+        }
+
+        await alice.Connection.InvokeAsync(WorldHubNames.BuyGuildHouse);
+        Assert.Equal(GuildReasons.NotEnoughInTreasury, (await NextChat(alice, l => l.Code == ChatCodes.GuildRefused)).Args![0]);
+        await alice.Connection.InvokeAsync(WorldHubNames.DonateToGuild, 200_000L);
+        await NextChat(alice, l => l.Code == ChatCodes.GuildDonated);
+        await alice.Connection.InvokeAsync(WorldHubNames.BuyGuildHouse);
+        await NextChat(alice, l => l.Code == ChatCodes.GuildHallAcquired);
+        var withHall = await Next(alice.Guilds, i => i.Guild?.Hall is not null);
+        Assert.Equal(0, withHall.Guild!.Treasury);
+        await bob.NextSnapshot(s => s.GuildDoors?.Any(d => d.Tag == "IRW") == true);   // everyone sees the door
+
+        await bob.Connection.InvokeAsync(WorldHubNames.EnterGuildHall);                 // not a member
+        Assert.Equal(GuildReasons.NoProperty, (await NextChat(bob, l => l.Code == ChatCodes.GuildRefused)).Args![0]);
+
+        await alice.Connection.InvokeAsync(WorldHubNames.EnterGuildHall);
+        var inside = await alice.NextSnapshot(s => plots.RoomAt(s.Self.Face) is not null);
+        var plot = plots.RoomAt(inside.Self.Face)!.Value.Plot;
+        Assert.Contains(plots.FaceOf(plot, GuildRoomType.Deposit), inside.LockedFaces!);   // not built yet
+        Assert.DoesNotContain(plots.FaceOf(plot, GuildRoomType.GatheringPlace), inside.LockedFaces!);
+
+        lock (world.Gate) world.Sim.Teleport(aliceId, plots.ExitDoor(plot));
+        await alice.Connection.InvokeAsync(WorldHubNames.LeaveGuildHall);
+        var outside = await alice.NextSnapshot(s => plots.RoomAt(s.Self.Face) is null);
+        Assert.True(System.Numerics.Vector2.Distance(new(outside.Self.X, outside.Self.Z), spot) < 0.5f);
+    }
+
     private static async Task<ChatLine> NextChat(Player p, Func<ChatLine, bool> match)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);

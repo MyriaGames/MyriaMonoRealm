@@ -147,6 +147,7 @@ public sealed partial class WorldHost
         }
         lock (_gate) done(s, result, sends);
         await DispatchAsync(sends);
+        await ReloadHallAsync(store, result.GuildId);
 
         var ids = refreshGuild && result.Former is null ? await store.MemberIdsAsync(result.GuildId) : [];
         ids.Add(s.CharacterId);

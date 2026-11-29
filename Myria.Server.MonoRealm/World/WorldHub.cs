@@ -153,6 +153,13 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public Task ApproveGuildApplication(int applicationId) => world.ApproveGuildApplicationAsync(Conn, applicationId);
     public Task RejectGuildApplication(int applicationId) => world.RejectGuildApplicationAsync(Conn, applicationId);
     public Task SetGuildApplications(bool open) => world.SetGuildApplicationsAsync(Conn, open);
+    public Task BuyGuildHouse() => world.BuyGuildHouseAsync(Conn);
+    public Task FoundGuildBase() => world.FoundGuildBaseAsync(Conn);
+    public Task BuildGuildRoom(GuildRoomType room) => world.BuildGuildRoomAsync(Conn, room);
+    public Task SetGuildRoomRank(GuildRoomType room, GuildRank rank) => world.SetGuildRoomRankAsync(Conn, room, rank);
+    public Task DonateToGuild(long bronze) => world.DonateToGuildAsync(Conn, bronze);
+    public Task EnterGuildHall() => world.EnterGuildHallAsync(Conn);
+    public void LeaveGuildHall() => world.LeaveGuildHall(Conn);
 
     // ── Player shops (MP6) ────────────────────────────────────────────────────
 

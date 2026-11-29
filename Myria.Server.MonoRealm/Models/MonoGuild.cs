@@ -18,6 +18,34 @@ public class MonoGuild
     public List<MonoGuildMember> Members { get; set; } = new();
     public List<MonoGuildInvite> Invites { get; set; } = new();
     public List<MonoGuildApplication> Applications { get; set; } = new();
+    /// <summary>The guild's house or base (slice 3), or null.</summary>
+    public MonoGuildHall? Hall { get; set; }
+}
+
+/// <summary>A guild's house or base (MP7 slice 3): one interior plot of world.json (unique), and its
+/// door in the world. Goes with the guild.</summary>
+public class MonoGuildHall
+{
+    public int GuildId { get; set; }
+    public MonoGuild Guild { get; set; } = null!;
+    public GuildPropertyType Type { get; set; }
+    /// <summary>The interior plot (Mono.Lib <c>GuildPlots</c>), unique across guilds.</summary>
+    public int Plot { get; set; }
+    public float DoorX { get; set; }
+    public float DoorZ { get; set; }
+    /// <summary>The room the door stands in (for showing where it is), or null.</summary>
+    public int? DoorRoomId { get; set; }
+    public DateTime AcquiredAt { get; set; } = DateTime.UtcNow;
+    public List<MonoGuildHallRoom> Rooms { get; set; } = new();
+}
+
+/// <summary>A built room of a guild's house or base, and the lowest rank that may enter it.</summary>
+public class MonoGuildHallRoom
+{
+    public int GuildId { get; set; }
+    public MonoGuildHall Hall { get; set; } = null!;
+    public GuildRoomType Room { get; set; }
+    public GuildRank MinRank { get; set; }
 }
 
 /// <summary>A character's membership; one guild per character (the key is the character).</summary>
