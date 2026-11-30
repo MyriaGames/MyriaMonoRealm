@@ -108,6 +108,9 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public ActionReply<GameActionResult> TurnInQuest(string questId)
         => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.TurnInQuest(questId ?? ""), r => r.Success);
 
+    public ActionReply<GameActionResult> AbandonQuest(string questId)
+        => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.AbandonQuest(questId ?? ""), r => r.Success);
+
     public ActionReply<EquipItemResult> Equip(ItemRef item, string? slot)
         => world.Act(Conn, new EquipItemResult(false, NotInWorld), r => r.Equip(Safe(item), slot), r => r.Success);
 

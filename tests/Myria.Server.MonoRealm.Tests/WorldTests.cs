@@ -445,6 +445,30 @@ public class WorldTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AbandoningAQuest_RemovesItOnTheRealm_NotJustInTheClient()
+    {
+        var p = await Connect("alice");
+        Assert.True((await p.Enter("Aria")).Ok);
+        var world = _realm.Services.GetRequiredService<World.WorldHost>();
+        string questId;
+        lock (world.Gate)
+        {
+            var c = world.Sim.Players.Single().Character;
+            var quest = Myria.Lib.Core.Services.Manager.QuestManager.GetAvailableForCharacter(c).First(q => !q.IsDynamic);
+            questId = Myria.Lib.Core.Services.Manager.QuestManager.StartQuest(c, quest).Id;
+        }
+
+        var reply = await p.Connection.InvokeAsync<ActionReply<GameActionResult>>(WorldHubNames.AbandonQuest, questId);
+        Assert.True(reply.Result.Success, reply.Result.Reason);
+        Assert.DoesNotContain(CharacterJson.Deserialize(reply.CharacterJson!)!.ActiveQuests, q => q.Id == questId);
+        lock (world.Gate) Assert.DoesNotContain(world.Sim.Players.Single().Character.ActiveQuests, q => q.Id == questId);
+
+        var again = await p.Connection.InvokeAsync<ActionReply<GameActionResult>>(WorldHubNames.AbandonQuest, questId);
+        Assert.Equal("not_active", again.Result.Reason);
+        Assert.Null(again.CharacterJson);
+    }
+
+    [Fact]
     public async Task Actions_OutsideTheWorld_OrOnMissingItems_AreRefused()
     {
         var p = await Connect("alice");
