@@ -126,6 +126,12 @@ public class WorldHub(WorldHost world, BanService bans, ILogger<WorldHub> log) :
     public ActionReply<GameActionResult> SetActiveJob(string npcId, string jobId)
         => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.SetActiveJob(npcId ?? "", jobId ?? ""), r => r.Success);
 
+    public ActionReply<GameActionResult> ChooseJob(string? jobId)
+        => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.ChooseJob(jobId), r => r.Success);
+
+    public ActionReply<GameActionResult> AllocateStat(string stat, int delta)
+        => world.Act(Conn, GameActionResult.Fail(NotInWorld), r => r.AllocateStat(stat ?? "", delta), r => r.Success);
+
     public ActionReply<HealActionResult> Heal(string npcId)
         => world.Act(Conn, new HealActionResult(false, NotInWorld, 0, 0, 0, 0), r => r.Heal(npcId ?? ""), r => r.Success);
 

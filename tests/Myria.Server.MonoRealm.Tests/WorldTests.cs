@@ -478,7 +478,7 @@ public class WorldTests : IAsyncLifetime
         await p.Enter("Aria");
         var missing = await p.Connection.InvokeAsync<ActionReply<EquipItemResult>>(WorldHubNames.Equip, new ItemRef("no_such_item"), (string?)null);
         Assert.Equal("item_not_found", missing.Result.Reason);
-        var empty = await p.Connection.InvokeAsync<ActionReply<GameActionResult>>(WorldHubNames.Unequip, "Weapon");
+        var empty = await p.Connection.InvokeAsync<ActionReply<GameActionResult>>(WorldHubNames.Unequip, "Ring6");   // new characters wear a starting set, but one ring
         Assert.False(empty.Result.Success);
     }
 
