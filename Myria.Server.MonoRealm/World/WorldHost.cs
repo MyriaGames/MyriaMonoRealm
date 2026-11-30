@@ -52,8 +52,7 @@ public sealed partial class WorldHost : BackgroundService
         _scopes = scopes;
         _log    = log;
         _mesh   = WorldData.LoadNavMesh();
-        var layout = SpawnZoneLayout.Build(_mesh, roomId => RoomService.GetRoomById(roomId) is { Monsters.Count: > 0 });
-        _sim = new WorldSim(_mesh, layout,
+        _sim = new WorldSim(_mesh,
             roomById: RoomService.GetRoomById,
             canEnter: (c, room) => RoomService.CanEnterRoom(room, c),
             waypoints: Waypoints.Build(_mesh));
