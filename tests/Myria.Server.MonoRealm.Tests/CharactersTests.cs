@@ -4,7 +4,11 @@ using System.Text.Json;
 using Myria.Lib.Core.Entities.Characters;
 using Myria.Lib.Core.Systems.Enums;
 using Myria.Mono.Lib.Characters;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Myria.Server.MonoRealm.Data;
 using Myria.Server.MonoRealm.Models;
+using Myria.Server.MonoRealm.Services;
 using Xunit;
 
 namespace Myria.Server.MonoRealm.Tests;
@@ -107,6 +111,42 @@ public class CharactersTests : IDisposable
         var resp = await Create(bob, "ARIA");
         Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
         Assert.Equal("name_taken", await Code(resp));
+    }
+
+    [Fact]
+    public async Task Names_AreUniqueIgnoringAccents_ButKeepThemForDisplay()
+    {
+        Assert.Equal(HttpStatusCode.Created, (await Create(_alice, "Émile")).StatusCode);
+        var bob = _realm.ClientFor("bob");
+        foreach (var clash in new[] { "emile", "ÉMILE", "Emîle" })
+        {
+            var resp = await Create(bob, clash);
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            Assert.Equal("name_taken", await Code(resp));
+        }
+        Assert.Equal(HttpStatusCode.Created, (await Create(_alice, "Søren")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Create(bob, "Soren")).StatusCode);
+        Assert.Contains("Émile", await _alice.GetStringAsync("/api/characters"));
+    }
+
+    [Fact]
+    public async Task Backfill_KeysOldRows_AndSkipsOldCollisionsInsteadOfFailing()
+    {
+        Assert.Equal(HttpStatusCode.Created, (await Create(_alice, "Émile")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await Create(_alice, "Noor")).StatusCode);
+        using var scope = _realm.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MonoRealmDbContext>();
+        // As if from before NameKey: no keys, and a second "emile" got in while NOCASE was the only rule.
+        foreach (var c in db.Characters) c.NameKey = null;
+        db.Characters.Add(new MonoCharacter { UserId = "bob", Name = "emile", Race = "x", Class = "y", Data = "{}" });
+        db.SaveChanges();
+
+        Assert.Equal(["emile"], NameKeyBackfill.Run(db));
+        var keys = db.Characters.AsNoTracking().ToDictionary(c => c.Name, c => c.NameKey);
+        Assert.Equal("EMILE", keys["Émile"]);
+        Assert.Equal("NOOR", keys["Noor"]);
+        Assert.Null(keys["emile"]);
+        Assert.Equal(["emile"], NameKeyBackfill.Run(db));   // still reported at every start, nothing else changes
     }
 
     [Fact]

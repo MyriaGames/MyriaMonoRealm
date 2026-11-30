@@ -62,10 +62,11 @@ public partial class GuildStore(MonoRealmDbContext db)
         if (await db.GuildMembers.AnyAsync(m => m.CharacterId == characterId)) return GuildResult.Refused(GuildReasons.AlreadyInGuild);
         if (!ValidTag(tag))   return GuildResult.Refused(GuildReasons.InvalidTag);
         if (!ValidName(name)) return GuildResult.Refused(GuildReasons.InvalidName);
-        if (await db.Guilds.AnyAsync(g => g.Name == name)) return GuildResult.Refused(GuildReasons.NameTaken);
+        var key = NameKey.For(name);
+        if (await db.Guilds.AnyAsync(g => g.Name == name || g.NameKey == key)) return GuildResult.Refused(GuildReasons.NameTaken);
         if (await db.Guilds.AnyAsync(g => g.Tag == tag))   return GuildResult.Refused(GuildReasons.TagTaken);
 
-        var guild = new MonoGuild { Name = name, Tag = tag };
+        var guild = new MonoGuild { Name = name, NameKey = key, Tag = tag };
         guild.Members.Add(new MonoGuildMember { CharacterId = characterId, Rank = GuildRank.Leader });
         db.Guilds.Add(guild);
         ClearPending(characterId);

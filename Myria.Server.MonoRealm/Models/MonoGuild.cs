@@ -7,6 +7,8 @@ public class MonoGuild
 {
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
+    /// <summary><see cref="Services.NameKey"/> of <see cref="Name"/>, unique (accents and case ignored).</summary>
+    public string? NameKey { get; set; }
     /// <summary>1–5 letters or digits, upper case; shown before members' names.</summary>
     public string Tag { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

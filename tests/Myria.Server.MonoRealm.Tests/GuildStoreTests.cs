@@ -71,6 +71,14 @@ public class GuildStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GuildNames_AreUniqueIgnoringAccents()
+    {
+        await Ok(g => g.CreateAsync(_ids["Lea"], "EW", "Église Ward"));
+        await Refused(GuildReasons.NameTaken, g => g.CreateAsync(_ids["Olaf"], "XX", "eglise ward"));
+        await Ok(g => g.CreateAsync(_ids["Olaf"], "XX", "Eglise Wardens"));
+    }
+
+    [Fact]
     public async Task Invites_NeedAnOfficer_WaitForOfflineCharacters_AndJoinAsMember()
     {
         await Guild();

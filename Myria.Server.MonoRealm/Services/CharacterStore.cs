@@ -23,7 +23,12 @@ public class CharacterStore(MonoRealmDbContext db)
     public Task<int> CountAsync(string user) => db.Characters.CountAsync(c => c.UserId == user);
 
     /// <summary>Across all accounts, case-insensitive (the column is NOCASE).</summary>
-    public Task<bool> NameTakenAsync(string name) => db.Characters.AnyAsync(c => c.Name == name);
+    /// <summary>Taken also when it only differs in accents or case from an existing name.</summary>
+    public Task<bool> NameTakenAsync(string name)
+    {
+        var key = NameKey.For(name);
+        return db.Characters.AnyAsync(c => c.Name == name || c.NameKey == key);
+    }
 
     public async Task CreateAsync(string user, Character character)
     {
@@ -32,6 +37,7 @@ public class CharacterStore(MonoRealmDbContext db)
         {
             UserId = user,
             Name = character.Name,
+            NameKey = NameKey.For(character.Name),
             CreatedAt = now,
             LastSaved = now,
         }.CopyFrom(character));

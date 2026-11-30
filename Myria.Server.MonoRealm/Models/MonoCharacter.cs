@@ -18,6 +18,11 @@ public class MonoCharacter
     /// <summary>Globally unique, case-insensitive (NOCASE): other players address characters by name.</summary>
     public string Name { get; set; } = string.Empty;
 
+    /// <summary><see cref="Services.NameKey"/> of <see cref="Name"/>, unique: decides "taken" with accents
+    /// and case ignored ("Émile" vs "emile"), which NOCASE alone (ASCII only) doesn't. Null only for rows
+    /// from before it existed until the startup backfill.</summary>
+    public string? NameKey { get; set; }
+
     public string Race { get; set; } = string.Empty;
     public string Class { get; set; } = string.Empty;
     public int Level { get; set; }

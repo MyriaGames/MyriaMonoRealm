@@ -159,7 +159,12 @@ if (app.Environment.IsProduction())
             "127.0.0.1 behind a local TLS proxy, or session tokens cross the network in clear text.", url);
 
 using (var scope = app.Services.CreateScope())
-    scope.ServiceProvider.GetRequiredService<MonoRealmDbContext>().Database.Migrate();
+{
+    var db = scope.ServiceProvider.GetRequiredService<MonoRealmDbContext>();
+    db.Database.Migrate();
+    foreach (var dup in NameKeyBackfill.Run(db))
+        app.Logger.LogWarning("Name {Name} collides with another once accents and case are ignored; it keeps no NameKey.", dup);
+}
 await app.Services.GetRequiredService<SessionRevocationService>().LoadAsync();
 
 // Game content (races, classes, items, rooms, quests ...) from Myria.Lib's shared JSON, the same way

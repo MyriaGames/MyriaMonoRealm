@@ -29,6 +29,9 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
             // name, one account must not register a name that collides with another's.
             e.Property(c => c.Name).HasMaxLength(50).UseCollation("NOCASE");
             e.HasIndex(c => c.Name).IsUnique();
+            // NOCASE folds ASCII only: the key also makes "Émile" and "emile" one name.
+            e.Property(c => c.NameKey).HasMaxLength(120);
+            e.HasIndex(c => c.NameKey).IsUnique();
             e.Property(c => c.Race).HasMaxLength(50);
             e.Property(c => c.Class).HasMaxLength(50);
             e.Property(c => c.BanReason).HasMaxLength(500);
@@ -47,6 +50,8 @@ public class MonoRealmDbContext(DbContextOptions<MonoRealmDbContext> options) : 
         {
             e.Property(g => g.Name).HasMaxLength(30).UseCollation("NOCASE");
             e.HasIndex(g => g.Name).IsUnique();
+            e.Property(g => g.NameKey).HasMaxLength(80);
+            e.HasIndex(g => g.NameKey).IsUnique();
             e.Property(g => g.Tag).HasMaxLength(5).UseCollation("NOCASE");
             e.HasIndex(g => g.Tag).IsUnique();
         });

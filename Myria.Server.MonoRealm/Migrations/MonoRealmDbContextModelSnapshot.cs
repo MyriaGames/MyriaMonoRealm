@@ -105,6 +105,10 @@ namespace Myria.Server.MonoRealm.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<string>("NameKey")
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
                     b.Property<float?>("PosX")
                         .HasColumnType("REAL");
 
@@ -131,6 +135,9 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.HasIndex("NameKey")
                         .IsUnique();
 
                     b.HasIndex("UserId");
@@ -184,6 +191,10 @@ namespace Myria.Server.MonoRealm.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<string>("NameKey")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Tag")
                         .IsRequired()
                         .HasMaxLength(5)
@@ -196,6 +207,9 @@ namespace Myria.Server.MonoRealm.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.HasIndex("NameKey")
                         .IsUnique();
 
                     b.HasIndex("Tag")
